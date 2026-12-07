@@ -1,0 +1,6 @@
+{
+  "name": "OpenText EA Workshop Portal",
+  "description": "Enterprise Architect Workshop Management, Live QR Facilitation, and AI Summary Portal for OpenText Customer Engagements.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

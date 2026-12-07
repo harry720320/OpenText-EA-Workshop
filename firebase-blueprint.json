@@ -1,0 +1,646 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Private OpenText Enterprise Architect account record storing verified email and assigned RBAC role.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 256,
+          "pattern": "^([a-zA-Z0-9._%+\\-]+@opentext\\.com|harry720320@hotmail\\.com)$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "editor", "read-only"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "displayName", "role", "createdAt", "updatedAt"]
+    },
+    "ArchitectProfile": {
+      "title": "ArchitectProfile",
+      "description": "Non-PII Enterprise Architect team directory profile used for workshop sharing pickers.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "editor", "read-only"]
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "role", "updatedAt"]
+    },
+    "WorkshopTemplate": {
+      "title": "WorkshopTemplate",
+      "description": "Reusable workshop blueprint created by an editor or admin with customizable template variables.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 1200
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "catalogVisible": {
+          "type": "boolean"
+        },
+        "readUserIds": {
+          "type": "array"
+        },
+        "writeUserIds": {
+          "type": "array"
+        },
+        "variables": {
+          "type": "array"
+        },
+        "exerciseCount": {
+          "type": "integer"
+        },
+        "lastClaimCode": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "title",
+        "description",
+        "ownerId",
+        "ownerName",
+        "catalogVisible",
+        "readUserIds",
+        "writeUserIds",
+        "variables",
+        "exerciseCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TemplateExercise": {
+      "title": "TemplateExercise",
+      "description": "Parameterized multi-stage exercise belonging to a workshop template.",
+      "type": "object",
+      "properties": {
+        "templateId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "order": {
+          "type": "integer"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "purpose": {
+          "type": "string",
+          "maxLength": 2500
+        },
+        "durationMinutes": {
+          "type": "integer"
+        },
+        "primaryOutcome": {
+          "type": "string",
+          "maxLength": 2500
+        },
+        "outOfScopeItems": {
+          "type": "array"
+        },
+        "workingCanvasTemplate": {
+          "type": "string",
+          "maxLength": 5000
+        },
+        "stages": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "templateId",
+        "order",
+        "title",
+        "purpose",
+        "durationMinutes",
+        "primaryOutcome",
+        "outOfScopeItems",
+        "workingCanvasTemplate",
+        "stages",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TemplateShareCode": {
+      "title": "TemplateShareCode",
+      "description": "Secret token enabling verified OpenText architects to claim read-only or read-write access to a workshop template.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "templateId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["read", "write"]
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["code", "templateId", "mode", "ownerId", "active", "createdAt"]
+    },
+    "WorkshopInstance": {
+      "title": "WorkshopInstance",
+      "description": "Customer-specific workshop engagement instantiated from a template and stored permanently under the owner architect's account.",
+      "type": "object",
+      "properties": {
+        "hostId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "hostName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "sourceTemplateId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sourceTemplateTitle": {
+          "type": "string",
+          "maxLength": 180
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "customerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "status": {
+          "type": "string",
+          "enum": ["draft", "live", "completed"]
+        },
+        "variableValues": {
+          "type": "object"
+        },
+        "parkingLot": {
+          "type": "array"
+        },
+        "activeSessionId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "summaryDeck": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "hostId",
+        "hostName",
+        "sourceTemplateId",
+        "sourceTemplateTitle",
+        "title",
+        "customerName",
+        "status",
+        "variableValues",
+        "parkingLot",
+        "activeSessionId",
+        "summaryDeck",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "InstanceExercise": {
+      "title": "InstanceExercise",
+      "description": "Resolved customer-specific exercise cloned into a workshop instance.",
+      "type": "object",
+      "properties": {
+        "instanceId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "hostId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "order": {
+          "type": "integer"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "purpose": {
+          "type": "string",
+          "maxLength": 2500
+        },
+        "durationMinutes": {
+          "type": "integer"
+        },
+        "primaryOutcome": {
+          "type": "string",
+          "maxLength": 2500
+        },
+        "outOfScopeItems": {
+          "type": "array"
+        },
+        "workingCanvasTemplate": {
+          "type": "string",
+          "maxLength": 5000
+        },
+        "confirmedCanvasText": {
+          "type": "string",
+          "maxLength": 5000
+        },
+        "isLocked": {
+          "type": "boolean"
+        },
+        "stages": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "instanceId",
+        "hostId",
+        "order",
+        "title",
+        "purpose",
+        "durationMinutes",
+        "primaryOutcome",
+        "outOfScopeItems",
+        "workingCanvasTemplate",
+        "confirmedCanvasText",
+        "isLocked",
+        "stages",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "JoinCode": {
+      "title": "JoinCode",
+      "description": "Short 6-character join code resolving to an active workshop live session.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 12,
+          "pattern": "^[A-Z0-9]+$"
+        },
+        "sessionId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "instanceId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "hostId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workshopTitle": {
+          "type": "string",
+          "maxLength": 180
+        },
+        "customerName": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "code",
+        "sessionId",
+        "instanceId",
+        "hostId",
+        "workshopTitle",
+        "customerName",
+        "isActive",
+        "updatedAt"
+      ]
+    },
+    "LiveSession": {
+      "title": "LiveSession",
+      "description": "Real-time non-PII live presentation state synchronized between workshop host and attendee devices.",
+      "type": "object",
+      "properties": {
+        "instanceId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "hostId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workshopTitle": {
+          "type": "string",
+          "maxLength": 180
+        },
+        "customerName": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "joinCode": {
+          "type": "string",
+          "maxLength": 12,
+          "pattern": "^[A-Z0-9]+$"
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "acceptingResponses": {
+          "type": "boolean"
+        },
+        "showResultsToAttendees": {
+          "type": "boolean"
+        },
+        "activeExerciseId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "activeExerciseTitle": {
+          "type": "string",
+          "maxLength": 180
+        },
+        "activeStageId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "activeStage": {
+          "type": "object"
+        },
+        "workingCanvasLive": {
+          "type": "string",
+          "maxLength": 5000
+        },
+        "publicSummary": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "instanceId",
+        "hostId",
+        "workshopTitle",
+        "customerName",
+        "joinCode",
+        "isActive",
+        "acceptingResponses",
+        "showResultsToAttendees",
+        "activeExerciseId",
+        "activeExerciseTitle",
+        "activeStageId",
+        "activeStage",
+        "workingCanvasLive",
+        "publicSummary",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AttendeeResponse": {
+      "title": "AttendeeResponse",
+      "description": "Attendee submission for an active live session stage. Anonymous stages enforce empty participantLabel.",
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "instanceId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "exerciseId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "stageId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "stageType": {
+          "type": "string",
+          "enum": ["poll", "rating", "wordcloud", "opentext", "structured_feedback", "consent_vote"]
+        },
+        "isAnonymous": {
+          "type": "boolean"
+        },
+        "participantLabel": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "selectedOptions": {
+          "type": "array"
+        },
+        "ratingValue": {
+          "type": "number"
+        },
+        "textValue": {
+          "type": "string",
+          "maxLength": 1500
+        },
+        "structuredValues": {
+          "type": "object"
+        },
+        "consentVote": {
+          "type": "string",
+          "enum": ["", "green", "amber", "red"]
+        },
+        "reservationOrObjection": {
+          "type": "string",
+          "maxLength": 1500
+        },
+        "proposedAmendment": {
+          "type": "string",
+          "maxLength": 1500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "sessionId",
+        "instanceId",
+        "exerciseId",
+        "stageId",
+        "stageType",
+        "isAnonymous",
+        "participantLabel",
+        "selectedOptions",
+        "ratingValue",
+        "textValue",
+        "structuredValues",
+        "consentVote",
+        "reservationOrObjection",
+        "proposedAmendment",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Private PII and role authority for OpenText Enterprise Architects."
+    },
+    "/architectProfiles/{uid}": {
+      "schema": { "$ref": "#/entities/ArchitectProfile" },
+      "description": "Non-PII team directory used to select collaborators for workshop template sharing."
+    },
+    "/workshopTemplates/{templateId}": {
+      "schema": { "$ref": "#/entities/WorkshopTemplate" },
+      "description": "Reusable parameterized workshop templates authored by editors or admin."
+    },
+    "/workshopTemplates/{templateId}/exercises/{exerciseId}": {
+      "schema": { "$ref": "#/entities/TemplateExercise" },
+      "description": "Multi-stage exercises belonging to a workshop template."
+    },
+    "/templateShareCodes/{code}": {
+      "schema": { "$ref": "#/entities/TemplateShareCode" },
+      "description": "Share tokens granting read-only or read-write access to a workshop template."
+    },
+    "/workshopInstances/{instanceId}": {
+      "schema": { "$ref": "#/entities/WorkshopInstance" },
+      "description": "Customer-specific workshop instances stored permanently under the owner architect account."
+    },
+    "/workshopInstances/{instanceId}/exercises/{exerciseId}": {
+      "schema": { "$ref": "#/entities/InstanceExercise" },
+      "description": "Customer-resolved exercise snapshots and locked decisions for a workshop instance."
+    },
+    "/joinCodes/{code}": {
+      "schema": { "$ref": "#/entities/JoinCode" },
+      "description": "6-character join codes resolving to active live sessions."
+    },
+    "/liveSessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/LiveSession" },
+      "description": "Active live workshop presentation state and aggregated non-PII summaries."
+    },
+    "/liveSessions/{sessionId}/responses/{responseId}": {
+      "schema": { "$ref": "#/entities/AttendeeResponse" },
+      "description": "Attendee responses submitted during live workshop stages."
+    }
+  }
+}

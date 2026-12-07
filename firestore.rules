@@ -1,0 +1,695 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default-Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Global Primitives & Identity Helpers
+    // -------------------------------------------------------------------------
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedEmail() {
+      return isSignedIn() && request.auth.token.email_verified == true && request.auth.token.email is string;
+    }
+
+    function isAllowedArchitectEmail(email) {
+      return email.lower().matches('^[^@]+@opentext\\.com$') ||
+        email.lower() == 'harry720320@hotmail.com';
+    }
+
+    function isOpenTextUser() {
+      return isVerifiedEmail() && isAllowedArchitectEmail(request.auth.token.email);
+    }
+
+    function isAdmin() {
+      return isOpenTextUser() && request.auth.token.email.lower() == 'hwang2@opentext.com';
+    }
+
+    function isOwner(uid) {
+      return isOpenTextUser() && request.auth.uid == uid;
+    }
+
+    function userRoleDocExists(uid) {
+      return exists(/databases/$(database)/documents/users/$(uid));
+    }
+
+    function getUserRole(uid) {
+      return get(/databases/$(database)/documents/users/$(uid)).data.role;
+    }
+
+    function isEditorOrAdmin() {
+      return isAdmin() || (
+        isOpenTextUser() &&
+        userRoleDocExists(request.auth.uid) &&
+        getUserRole(request.auth.uid) in ['editor', 'admin']
+      );
+    }
+
+    // Bounded array helpers (Total Array Guarding)
+    function isBoundedStringArray(arr, maxLen, maxItemLen) {
+      return arr is list &&
+        arr.size() <= maxLen &&
+        (arr.size() == 0 || (arr[0] is string && arr[0].size() <= maxItemLen));
+    }
+
+    function isBoundedMapArray(arr, maxLen) {
+      return arr is list &&
+        arr.size() <= maxLen &&
+        (arr.size() == 0 || arr[0] is map);
+    }
+
+    // -------------------------------------------------------------------------
+    // Entity Validation Blueprints
+    // -------------------------------------------------------------------------
+    function isValidUserAccount(data, uid) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'createdAt', 'updatedAt']) &&
+        data.uid is string && data.uid == uid && isValidId(data.uid) &&
+        data.email is string && data.email.size() <= 256 &&
+        isAllowedArchitectEmail(data.email) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        data.role is string && data.role in ['admin', 'editor', 'read-only'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidArchitectProfile(data, uid) {
+      return data.keys().hasAll(['uid', 'displayName', 'role', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'role', 'updatedAt']) &&
+        data.uid is string && data.uid == uid && isValidId(data.uid) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        data.role is string && data.role in ['admin', 'editor', 'read-only'] &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWorkshopTemplate(data) {
+      return data.keys().hasAll([
+          'title', 'description', 'ownerId', 'ownerName', 'catalogVisible',
+          'readUserIds', 'writeUserIds', 'variables', 'exerciseCount', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'title', 'description', 'ownerId', 'ownerName', 'catalogVisible',
+          'readUserIds', 'writeUserIds', 'variables', 'exerciseCount', 'lastClaimCode', 'createdAt', 'updatedAt'
+        ]) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 180 &&
+        data.description is string && data.description.size() <= 1200 &&
+        data.ownerId is string && isValidId(data.ownerId) &&
+        data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 120 &&
+        data.catalogVisible is bool &&
+        isBoundedStringArray(data.readUserIds, 30, 128) &&
+        isBoundedStringArray(data.writeUserIds, 30, 128) &&
+        isBoundedMapArray(data.variables, 20) &&
+        data.exerciseCount is int && data.exerciseCount >= 0 && data.exerciseCount <= 30 &&
+        (!('lastClaimCode' in data) || (data.lastClaimCode is string && data.lastClaimCode.size() <= 64)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTemplateExercise(data, templateId) {
+      return data.keys().hasAll([
+          'templateId', 'order', 'title', 'purpose', 'durationMinutes',
+          'primaryOutcome', 'outOfScopeItems', 'workingCanvasTemplate', 'stages',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'templateId', 'order', 'title', 'purpose', 'durationMinutes',
+          'primaryOutcome', 'outOfScopeItems', 'workingCanvasTemplate', 'stages',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.templateId is string && data.templateId == templateId && isValidId(data.templateId) &&
+        data.order is int && data.order >= 0 && data.order <= 100 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 180 &&
+        data.purpose is string && data.purpose.size() <= 2500 &&
+        data.durationMinutes is int && data.durationMinutes >= 1 && data.durationMinutes <= 480 &&
+        data.primaryOutcome is string && data.primaryOutcome.size() <= 2500 &&
+        isBoundedStringArray(data.outOfScopeItems, 20, 300) &&
+        data.workingCanvasTemplate is string && data.workingCanvasTemplate.size() <= 5000 &&
+        isBoundedMapArray(data.stages, 20) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTemplateShareCode(data, code) {
+      return data.keys().hasAll(['code', 'templateId', 'mode', 'ownerId', 'active', 'createdAt']) &&
+        data.keys().hasOnly(['code', 'templateId', 'mode', 'ownerId', 'active', 'createdAt']) &&
+        data.code is string && data.code == code && data.code.size() >= 8 && data.code.size() <= 64 &&
+        data.code.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.templateId is string && isValidId(data.templateId) &&
+        data.mode is string && data.mode in ['read', 'write'] &&
+        data.ownerId is string && isValidId(data.ownerId) &&
+        data.active is bool &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidWorkshopInstance(data) {
+      return data.keys().hasAll([
+          'hostId', 'hostName', 'sourceTemplateId', 'sourceTemplateTitle',
+          'title', 'customerName', 'status', 'variableValues',
+          'parkingLot', 'activeSessionId', 'summaryDeck', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'hostId', 'hostName', 'sourceTemplateId', 'sourceTemplateTitle',
+          'title', 'customerName', 'status', 'variableValues',
+          'parkingLot', 'activeSessionId', 'summaryDeck', 'createdAt', 'updatedAt'
+        ]) &&
+        data.hostId is string && isValidId(data.hostId) &&
+        data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 120 &&
+        data.sourceTemplateId is string && isValidId(data.sourceTemplateId) &&
+        data.sourceTemplateTitle is string && data.sourceTemplateTitle.size() >= 1 && data.sourceTemplateTitle.size() <= 180 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 180 &&
+        data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 160 &&
+        data.status is string && data.status in ['draft', 'live', 'completed'] &&
+        data.variableValues is map && data.variableValues.size() <= 40 &&
+        isBoundedMapArray(data.parkingLot, 50) &&
+        data.activeSessionId is string && data.activeSessionId.size() <= 128 &&
+        isBoundedMapArray(data.summaryDeck, 25) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidInstanceExercise(data, instanceId) {
+      return data.keys().hasAll([
+          'instanceId', 'hostId', 'order', 'title', 'purpose', 'durationMinutes',
+          'primaryOutcome', 'outOfScopeItems', 'workingCanvasTemplate',
+          'confirmedCanvasText', 'isLocked', 'stages', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'instanceId', 'hostId', 'order', 'title', 'purpose', 'durationMinutes',
+          'primaryOutcome', 'outOfScopeItems', 'workingCanvasTemplate',
+          'confirmedCanvasText', 'isLocked', 'stages', 'createdAt', 'updatedAt'
+        ]) &&
+        data.instanceId is string && data.instanceId == instanceId && isValidId(data.instanceId) &&
+        data.hostId is string && isValidId(data.hostId) &&
+        data.order is int && data.order >= 0 && data.order <= 100 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 180 &&
+        data.purpose is string && data.purpose.size() <= 2500 &&
+        data.durationMinutes is int && data.durationMinutes >= 1 && data.durationMinutes <= 480 &&
+        data.primaryOutcome is string && data.primaryOutcome.size() <= 2500 &&
+        isBoundedStringArray(data.outOfScopeItems, 20, 300) &&
+        data.workingCanvasTemplate is string && data.workingCanvasTemplate.size() <= 5000 &&
+        data.confirmedCanvasText is string && data.confirmedCanvasText.size() <= 5000 &&
+        data.isLocked is bool &&
+        isBoundedMapArray(data.stages, 20) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidJoinCode(data, code) {
+      return data.keys().hasAll([
+          'code', 'sessionId', 'instanceId', 'hostId',
+          'workshopTitle', 'customerName', 'isActive', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'code', 'sessionId', 'instanceId', 'hostId',
+          'workshopTitle', 'customerName', 'isActive', 'updatedAt'
+        ]) &&
+        data.code is string && data.code == code &&
+        data.code.size() >= 6 && data.code.size() <= 12 &&
+        data.code.matches('^[A-Z0-9]+$') &&
+        data.sessionId is string && isValidId(data.sessionId) &&
+        data.instanceId is string && isValidId(data.instanceId) &&
+        data.hostId is string && isValidId(data.hostId) &&
+        data.workshopTitle is string && data.workshopTitle.size() >= 1 && data.workshopTitle.size() <= 180 &&
+        data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 160 &&
+        data.isActive is bool &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidLiveSession(data) {
+      return data.keys().hasAll([
+          'instanceId', 'hostId', 'workshopTitle', 'customerName', 'joinCode',
+          'isActive', 'acceptingResponses', 'showResultsToAttendees',
+          'activeExerciseId', 'activeExerciseTitle', 'activeStageId', 'activeStage',
+          'workingCanvasLive', 'publicSummary', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'instanceId', 'hostId', 'workshopTitle', 'customerName', 'joinCode',
+          'isActive', 'acceptingResponses', 'showResultsToAttendees',
+          'activeExerciseId', 'activeExerciseTitle', 'activeStageId', 'activeStage',
+          'workingCanvasLive', 'publicSummary', 'createdAt', 'updatedAt'
+        ]) &&
+        data.instanceId is string && isValidId(data.instanceId) &&
+        data.hostId is string && isValidId(data.hostId) &&
+        data.workshopTitle is string && data.workshopTitle.size() >= 1 && data.workshopTitle.size() <= 180 &&
+        data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 160 &&
+        data.joinCode is string && data.joinCode.size() >= 6 && data.joinCode.size() <= 12 &&
+        data.joinCode.matches('^[A-Z0-9]+$') &&
+        data.isActive is bool &&
+        data.acceptingResponses is bool &&
+        data.showResultsToAttendees is bool &&
+        data.activeExerciseId is string && data.activeExerciseId.size() <= 128 &&
+        data.activeExerciseTitle is string && data.activeExerciseTitle.size() <= 180 &&
+        data.activeStageId is string && data.activeStageId.size() <= 128 &&
+        data.activeStage is map &&
+        data.workingCanvasLive is string && data.workingCanvasLive.size() <= 5000 &&
+        data.publicSummary is map &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAttendeeResponse(data, sessionId) {
+      return data.keys().hasAll([
+          'sessionId', 'instanceId', 'exerciseId', 'stageId', 'stageType',
+          'isAnonymous', 'participantLabel', 'selectedOptions', 'ratingValue',
+          'textValue', 'structuredValues', 'consentVote',
+          'reservationOrObjection', 'proposedAmendment', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'sessionId', 'instanceId', 'exerciseId', 'stageId', 'stageType',
+          'isAnonymous', 'participantLabel', 'selectedOptions', 'ratingValue',
+          'textValue', 'structuredValues', 'consentVote',
+          'reservationOrObjection', 'proposedAmendment', 'createdAt'
+        ]) &&
+        data.sessionId is string && data.sessionId == sessionId && isValidId(data.sessionId) &&
+        data.instanceId is string && isValidId(data.instanceId) &&
+        data.exerciseId is string && isValidId(data.exerciseId) &&
+        data.stageId is string && isValidId(data.stageId) &&
+        data.stageType is string && data.stageType in ['poll', 'rating', 'wordcloud', 'opentext', 'structured_feedback', 'consent_vote'] &&
+        data.isAnonymous is bool &&
+        data.participantLabel is string && data.participantLabel.size() <= 120 &&
+        (!data.isAnonymous || data.participantLabel == '') &&
+        isBoundedStringArray(data.selectedOptions, 10, 200) &&
+        data.ratingValue is number && data.ratingValue >= 0 && data.ratingValue <= 5 &&
+        data.textValue is string && data.textValue.size() <= 1500 &&
+        data.structuredValues is map && data.structuredValues.size() <= 8 &&
+        data.consentVote is string && data.consentVote in ['', 'green', 'amber', 'red'] &&
+        data.reservationOrObjection is string && data.reservationOrObjection.size() <= 1500 &&
+        data.proposedAmendment is string && data.proposedAmendment.size() <= 1500 &&
+        data.createdAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection Rules
+    // -------------------------------------------------------------------------
+
+    // 1. Private User Accounts (PII isolated to owner & sole admin hwang2@opentext.com)
+    match /users/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isValidId(uid) &&
+        isOwner(uid) &&
+        isValidUserAccount(incoming(), uid) &&
+        incoming().email.lower() == request.auth.token.email.lower() &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          (isAdmin() && incoming().role == 'admin') ||
+          (!isAdmin() && incoming().role == 'read-only')
+        );
+
+      allow update: if isValidId(uid) &&
+        isValidUserAccount(incoming(), uid) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          // Action 1: Admin assigns role (editor or read-only; admin stays admin for hwang2)
+          (isAdmin() &&
+           incoming().diff(existing()).affectedKeys().hasOnly(['role', 'displayName', 'updatedAt']) &&
+           (uid == request.auth.uid ? incoming().role == 'admin' : incoming().role in ['editor', 'read-only'])) ||
+          // Action 2: Owner updates own displayName without touching role
+          (isOwner(uid) &&
+           incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']))
+        );
+
+      allow delete: if false;
+    }
+
+    // 2. Non-PII Architect Profiles Directory
+    match /architectProfiles/{uid} {
+      allow get: if isValidId(uid) && isOpenTextUser();
+      allow list: if isOpenTextUser() && resource.data.role in ['admin', 'editor', 'read-only'];
+
+      allow create: if isValidId(uid) &&
+        isOwner(uid) &&
+        isValidArchitectProfile(incoming(), uid) &&
+        incoming().updatedAt == request.time &&
+        ((isAdmin() && incoming().role == 'admin') || (!isAdmin() && incoming().role == 'read-only'));
+
+      allow update: if isValidId(uid) &&
+        isValidArchitectProfile(incoming(), uid) &&
+        incoming().uid == existing().uid &&
+        incoming().updatedAt == request.time &&
+        (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'displayName', 'updatedAt'])) ||
+          (isOwner(uid) && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']))
+        );
+
+      allow delete: if false;
+    }
+
+    // 3. Reusable Workshop Templates
+    match /workshopTemplates/{templateId} {
+      function canReadTemplate(tplData) {
+        return isAdmin() || (
+          isOpenTextUser() && (
+            tplData.ownerId == request.auth.uid ||
+            tplData.catalogVisible == true ||
+            request.auth.uid in tplData.readUserIds ||
+            request.auth.uid in tplData.writeUserIds
+          )
+        );
+      }
+
+      function canEditTemplate(tplData) {
+        return isAdmin() || (
+          isOpenTextUser() && (
+            (isEditorOrAdmin() && tplData.ownerId == request.auth.uid) ||
+            request.auth.uid in tplData.writeUserIds
+          )
+        );
+      }
+
+      function isClaimReadAccess() {
+        return isOpenTextUser() &&
+          'lastClaimCode' in incoming() &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['readUserIds', 'lastClaimCode', 'updatedAt']) &&
+          incoming().readUserIds.hasAll(existing().readUserIds) &&
+          incoming().readUserIds.size() <= existing().readUserIds.size() + 1 &&
+          request.auth.uid in incoming().readUserIds &&
+          exists(/databases/$(database)/documents/templateShareCodes/$(incoming().lastClaimCode)) &&
+          get(/databases/$(database)/documents/templateShareCodes/$(incoming().lastClaimCode)).data.active == true &&
+          get(/databases/$(database)/documents/templateShareCodes/$(incoming().lastClaimCode)).data.templateId == templateId &&
+          get(/databases/$(database)/documents/templateShareCodes/$(incoming().lastClaimCode)).data.mode == 'read';
+      }
+
+      function isClaimWriteAccess() {
+        return isOpenTextUser() &&
+          'lastClaimCode' in incoming() &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['writeUserIds', 'lastClaimCode', 'updatedAt']) &&
+          incoming().writeUserIds.hasAll(existing().writeUserIds) &&
+          incoming().writeUserIds.size() <= existing().writeUserIds.size() + 1 &&
+          request.auth.uid in incoming().writeUserIds &&
+          exists(/databases/$(database)/documents/templateShareCodes/$(incoming().lastClaimCode)) &&
+          get(/databases/$(database)/documents/templateShareCodes/$(incoming().lastClaimCode)).data.active == true &&
+          get(/databases/$(database)/documents/templateShareCodes/$(incoming().lastClaimCode)).data.templateId == templateId &&
+          get(/databases/$(database)/documents/templateShareCodes/$(incoming().lastClaimCode)).data.mode == 'write';
+      }
+
+      allow get: if isValidId(templateId) && canReadTemplate(existing());
+      allow list: if isAdmin() || (
+        isOpenTextUser() && (
+          resource.data.ownerId == request.auth.uid ||
+          resource.data.catalogVisible == true ||
+          request.auth.uid in resource.data.readUserIds ||
+          request.auth.uid in resource.data.writeUserIds
+        )
+      );
+
+      allow create: if isValidId(templateId) &&
+        isEditorOrAdmin() &&
+        isValidWorkshopTemplate(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(templateId) &&
+        isValidWorkshopTemplate(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          // Action 1: Owner or Read-Write collaborator edits content/variables/exercises count
+          (canEditTemplate(existing()) &&
+           incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'variables', 'exerciseCount', 'updatedAt'])) ||
+          // Action 2: Owner updates sharing permissions & catalog visibility
+          (isOpenTextUser() && existing().ownerId == request.auth.uid &&
+           incoming().diff(existing()).affectedKeys().hasOnly(['catalogVisible', 'readUserIds', 'writeUserIds', 'updatedAt'])) ||
+          // Action 3: Verified architect claims Read-Only share code
+          isClaimReadAccess() ||
+          // Action 4: Verified architect claims Read-Write share code
+          isClaimWriteAccess()
+        );
+
+      allow delete: if isValidId(templateId) &&
+        (isAdmin() || (isOpenTextUser() && existing().ownerId == request.auth.uid));
+
+      // Template Exercises Subcollection (Master Gate checks parent template)
+      match /exercises/{exerciseId} {
+        allow get: if isValidId(templateId) && isValidId(exerciseId) &&
+          exists(/databases/$(database)/documents/workshopTemplates/$(templateId)) &&
+          canReadTemplate(get(/databases/$(database)/documents/workshopTemplates/$(templateId)).data);
+
+        allow list: if isOpenTextUser() &&
+          exists(/databases/$(database)/documents/workshopTemplates/$(templateId)) &&
+          canReadTemplate(get(/databases/$(database)/documents/workshopTemplates/$(templateId)).data);
+
+        allow create: if isValidId(templateId) && isValidId(exerciseId) &&
+          isValidTemplateExercise(incoming(), templateId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/workshopTemplates/$(templateId)) &&
+          canEditTemplate(get(/databases/$(database)/documents/workshopTemplates/$(templateId)).data);
+
+        allow update: if isValidId(templateId) && isValidId(exerciseId) &&
+          isValidTemplateExercise(incoming(), templateId) &&
+          incoming().templateId == existing().templateId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/workshopTemplates/$(templateId)) &&
+          canEditTemplate(get(/databases/$(database)/documents/workshopTemplates/$(templateId)).data) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'order', 'title', 'purpose', 'durationMinutes', 'primaryOutcome',
+            'outOfScopeItems', 'workingCanvasTemplate', 'stages', 'updatedAt'
+          ]);
+
+        allow delete: if isValidId(templateId) && isValidId(exerciseId) &&
+          exists(/databases/$(database)/documents/workshopTemplates/$(templateId)) &&
+          canEditTemplate(get(/databases/$(database)/documents/workshopTemplates/$(templateId)).data);
+      }
+    }
+
+    // 4. Template Share Codes (Read-Only & Read-Write tokens)
+    match /templateShareCodes/{code} {
+      allow get: if isOpenTextUser() && code.size() >= 8 && code.size() <= 64 && code.matches('^[a-zA-Z0-9_\\-]+$');
+      allow list: if isAdmin() || (isOpenTextUser() && resource.data.ownerId == request.auth.uid);
+
+      allow create: if isOpenTextUser() &&
+        isValidTemplateShareCode(incoming(), code) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        exists(/databases/$(database)/documents/workshopTemplates/$(incoming().templateId)) &&
+        get(/databases/$(database)/documents/workshopTemplates/$(incoming().templateId)).data.ownerId == request.auth.uid;
+
+      allow update: if isAdmin() || (
+        isOpenTextUser() &&
+        existing().ownerId == request.auth.uid &&
+        isValidTemplateShareCode(incoming(), code) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().templateId == existing().templateId &&
+        incoming().mode == existing().mode &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['active'])
+      );
+
+      allow delete: if isAdmin() || (isOpenTextUser() && existing().ownerId == request.auth.uid);
+    }
+
+    // 5. Customer-Specific Workshop Instances (Owned permanently by launching architect)
+    match /workshopInstances/{instanceId} {
+      allow get: if isValidId(instanceId) &&
+        (isAdmin() || (isOpenTextUser() && existing().hostId == request.auth.uid));
+
+      allow list: if isAdmin() || (isOpenTextUser() && resource.data.hostId == request.auth.uid);
+
+      allow create: if isValidId(instanceId) &&
+        isOpenTextUser() &&
+        isValidWorkshopInstance(incoming()) &&
+        incoming().hostId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/workshopTemplates/$(incoming().sourceTemplateId));
+
+      allow update: if isValidId(instanceId) &&
+        isValidWorkshopInstance(incoming()) &&
+        incoming().hostId == existing().hostId &&
+        incoming().sourceTemplateId == existing().sourceTemplateId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (isOpenTextUser() && existing().hostId == request.auth.uid && (
+            // Action 1: Update customer parameters before/during workshop
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'customerName', 'variableValues', 'updatedAt']) ||
+            // Action 2: Transition lifecycle status or attach live session
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'activeSessionId', 'updatedAt']) ||
+            // Action 3: Append or update parking lot items during workshop
+            incoming().diff(existing()).affectedKeys().hasOnly(['parkingLot', 'updatedAt']) ||
+            // Action 4: Save AI-generated summary slides onto instance
+            incoming().diff(existing()).affectedKeys().hasOnly(['summaryDeck', 'status', 'updatedAt'])
+          ))
+        );
+
+      allow delete: if isValidId(instanceId) &&
+        (isAdmin() || (isOpenTextUser() && existing().hostId == request.auth.uid));
+
+      // Instance Exercises Subcollection (Master Gate checks parent instance)
+      match /exercises/{exerciseId} {
+        allow get: if isValidId(instanceId) && isValidId(exerciseId) &&
+          exists(/databases/$(database)/documents/workshopInstances/$(instanceId)) &&
+          (isAdmin() || (isOpenTextUser() && get(/databases/$(database)/documents/workshopInstances/$(instanceId)).data.hostId == request.auth.uid));
+
+        allow list: if isOpenTextUser() &&
+          exists(/databases/$(database)/documents/workshopInstances/$(instanceId)) &&
+          (isAdmin() || get(/databases/$(database)/documents/workshopInstances/$(instanceId)).data.hostId == request.auth.uid);
+
+        allow create: if isValidId(instanceId) && isValidId(exerciseId) &&
+          isOpenTextUser() &&
+          isValidInstanceExercise(incoming(), instanceId) &&
+          incoming().hostId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/workshopInstances/$(instanceId)) &&
+          get(/databases/$(database)/documents/workshopInstances/$(instanceId)).data.hostId == request.auth.uid;
+
+        allow update: if isValidId(instanceId) && isValidId(exerciseId) &&
+          isValidInstanceExercise(incoming(), instanceId) &&
+          incoming().instanceId == existing().instanceId &&
+          incoming().hostId == existing().hostId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            isAdmin() ||
+            (isOpenTextUser() && existing().hostId == request.auth.uid &&
+             existing().isLocked == false && (
+               // Action 1: Pre-workshop parameter/stage edits before lock
+               incoming().diff(existing()).affectedKeys().hasOnly([
+                 'order', 'title', 'purpose', 'durationMinutes', 'primaryOutcome',
+                 'outOfScopeItems', 'workingCanvasTemplate', 'stages', 'updatedAt'
+               ]) ||
+               // Action 2: Sponsor confirmation & lock decision
+               incoming().diff(existing()).affectedKeys().hasOnly([
+                 'confirmedCanvasText', 'isLocked', 'updatedAt'
+               ])
+             ))
+          );
+
+        allow delete: if isValidId(instanceId) && isValidId(exerciseId) &&
+          (isAdmin() || (isOpenTextUser() && existing().hostId == request.auth.uid));
+      }
+    }
+
+    // 6. 6-Character Join Codes (Single-doc get allowed for attendees; no public list)
+    match /joinCodes/{code} {
+      allow get: if code is string && code.size() >= 6 && code.size() <= 12 && code.matches('^[A-Z0-9]+$');
+      allow list: if isAdmin() || (isOpenTextUser() && resource.data.hostId == request.auth.uid);
+
+      allow create: if code is string &&
+        isOpenTextUser() &&
+        isValidJoinCode(incoming(), code) &&
+        incoming().hostId == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/workshopInstances/$(incoming().instanceId)) &&
+        get(/databases/$(database)/documents/workshopInstances/$(incoming().instanceId)).data.hostId == request.auth.uid;
+
+      allow update: if isAdmin() || (
+        isOpenTextUser() &&
+        existing().hostId == request.auth.uid &&
+        isValidJoinCode(incoming(), code) &&
+        incoming().hostId == existing().hostId &&
+        incoming().sessionId == existing().sessionId &&
+        incoming().instanceId == existing().instanceId &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['isActive', 'workshopTitle', 'customerName', 'updatedAt'])
+      );
+
+      allow delete: if isAdmin() || (isOpenTextUser() && existing().hostId == request.auth.uid);
+    }
+
+    // 7. Live Presentation Sessions (Non-PII single-doc get for attendees; host controls live state)
+    match /liveSessions/{sessionId} {
+      allow get: if isValidId(sessionId) && (
+        existing().isActive == true ||
+        isAdmin() ||
+        (isOpenTextUser() && existing().hostId == request.auth.uid)
+      );
+
+      allow list: if isAdmin() || (isOpenTextUser() && resource.data.hostId == request.auth.uid);
+
+      allow create: if isValidId(sessionId) &&
+        isOpenTextUser() &&
+        isValidLiveSession(incoming()) &&
+        incoming().hostId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/workshopInstances/$(incoming().instanceId)) &&
+        get(/databases/$(database)/documents/workshopInstances/$(incoming().instanceId)).data.hostId == request.auth.uid;
+
+      allow update: if isValidId(sessionId) &&
+        isValidLiveSession(incoming()) &&
+        incoming().instanceId == existing().instanceId &&
+        incoming().hostId == existing().hostId &&
+        incoming().joinCode == existing().joinCode &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (isOpenTextUser() && existing().hostId == request.auth.uid && (
+            // Action 1: Advance exercise / stage or toggle response/summary flags
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'isActive', 'acceptingResponses', 'showResultsToAttendees',
+              'activeExerciseId', 'activeExerciseTitle', 'activeStageId', 'activeStage',
+              'workingCanvasLive', 'publicSummary', 'updatedAt'
+            ]) ||
+            // Action 2: Publish live working canvas or aggregated non-PII public summary
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'workingCanvasLive', 'publicSummary', 'showResultsToAttendees', 'updatedAt'
+            ])
+          ))
+        );
+
+      allow delete: if isValidId(sessionId) &&
+        (isAdmin() || (isOpenTextUser() && existing().hostId == request.auth.uid));
+
+      // Attendee Responses Subcollection (Master Gate checks live session state)
+      match /responses/{responseId} {
+        allow get: if isValidId(sessionId) && isValidId(responseId) &&
+          exists(/databases/$(database)/documents/liveSessions/$(sessionId)) &&
+          (isAdmin() || (isOpenTextUser() && get(/databases/$(database)/documents/liveSessions/$(sessionId)).data.hostId == request.auth.uid));
+
+        allow list: if isOpenTextUser() &&
+          exists(/databases/$(database)/documents/liveSessions/$(sessionId)) &&
+          (isAdmin() || get(/databases/$(database)/documents/liveSessions/$(sessionId)).data.hostId == request.auth.uid);
+
+        allow create: if isValidId(sessionId) && isValidId(responseId) &&
+          isValidAttendeeResponse(incoming(), sessionId) &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/liveSessions/$(sessionId)) &&
+          get(/databases/$(database)/documents/liveSessions/$(sessionId)).data.isActive == true &&
+          get(/databases/$(database)/documents/liveSessions/$(sessionId)).data.acceptingResponses == true &&
+          get(/databases/$(database)/documents/liveSessions/$(sessionId)).data.instanceId == incoming().instanceId &&
+          get(/databases/$(database)/documents/liveSessions/$(sessionId)).data.activeExerciseId == incoming().exerciseId &&
+          get(/databases/$(database)/documents/liveSessions/$(sessionId)).data.activeStageId == incoming().stageId;
+
+        allow update: if false;
+        allow delete: if isAdmin() || (
+          isOpenTextUser() &&
+          exists(/databases/$(database)/documents/liveSessions/$(sessionId)) &&
+          get(/databases/$(database)/documents/liveSessions/$(sessionId)).data.hostId == request.auth.uid
+        );
+      }
+    }
+  }
+}
