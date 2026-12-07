@@ -345,7 +345,11 @@ service cloud.firestore {
         isOwner(uid) &&
         isValidArchitectProfile(incoming(), uid) &&
         incoming().updatedAt == request.time &&
-        ((isAdmin() && incoming().role == 'admin') || (!isAdmin() && incoming().role == 'read-only'));
+        (
+          (isAdmin() && incoming().role == 'admin') ||
+          (!isAdmin() && incoming().role == 'read-only') ||
+          (userRoleDocExists(uid) && incoming().role == getUserRole(uid) && incoming().role in ['editor', 'read-only'])
+        );
 
       allow update: if isValidId(uid) &&
         isValidArchitectProfile(incoming(), uid) &&

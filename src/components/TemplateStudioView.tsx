@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowRight,
   Check,
+  Copy,
   FileText,
   KeyRound,
   Lock,
@@ -12,6 +14,7 @@ import {
   Sparkles,
   Trash2,
   Variable,
+  X,
 } from 'lucide-react';
 import {
   claimTemplateShareCode,
@@ -76,6 +79,21 @@ export function TemplateStudioView({
   const [installingSample, setInstallingSample] = useState(false);
   const [sampleCoverError, setSampleCoverError] = useState(false);
   const [editingExerciseId, setEditingExerciseId] = useState<string | null>(null);
+
+  const [showSaveAsModal, setShowSaveAsModal] = useState(false);
+  const [saveAsTitle, setSaveAsTitle] = useState('');
+  const [saveAsDescription, setSaveAsDescription] = useState('');
+  const [saveAsCatalogVisible, setSaveAsCatalogVisible] = useState(true);
+  const [savingAsNew, setSavingAsNew] = useState(false);
+
+  const [deleteModalState, setDeleteModalState] = useState<{
+    templateId: string;
+    title: string;
+    exerciseCount: number;
+    step: 1 | 2;
+    acknowledged: boolean;
+  } | null>(null);
+  const [deletingTemplate, setDeletingTemplate] = useState(false);
 
   const isGlobalEditor = userAccount.role === 'admin' || userAccount.role === 'editor';
 
@@ -418,13 +436,70 @@ export function TemplateStudioView({
     }
   };
 
-  const handleDeleteTemplate = async (templateId: string) => {
+  const handleDeleteTemplate = async (templateId: string, title: string) => {
+    setDeletingTemplate(true);
+    setError(null);
     try {
       await deleteWorkshopTemplate(templateId);
+      setDeleteModalState(null);
       setSelectedTemplate(null);
       await loadTemplates();
+      setStatusMessage(`Deleted template "${title}".`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to delete template.');
+    } finally {
+      setDeletingTemplate(false);
+    }
+  };
+
+  const openSaveAsModal = () => {
+    if (!selectedTemplate || !isGlobalEditor) return;
+    setSaveAsTitle(`${selectedTemplate.title} (Copy)`.slice(0, 180));
+    setSaveAsDescription(selectedTemplate.description || '');
+    setSaveAsCatalogVisible(selectedTemplate.catalogVisible);
+    setShowSaveAsModal(true);
+  };
+
+  const handleSaveAsNewTemplate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedTemplate || !isGlobalEditor || !saveAsTitle.trim()) return;
+    setSavingAsNew(true);
+    setError(null);
+    setStatusMessage(null);
+    try {
+      const nextTitle = saveAsTitle.trim().slice(0, 180);
+      const tplId = await createWorkshopTemplate({
+        ownerId: userAccount.uid,
+        ownerName: userAccount.displayName,
+        title: nextTitle,
+        description: saveAsDescription.trim().slice(0, 1200),
+        catalogVisible: saveAsCatalogVisible,
+        variables: selectedTemplate.variables,
+        exercises: exercises.map((ex, idx) => ({
+          order: idx,
+          title: ex.title,
+          purpose: ex.purpose,
+          durationMinutes: ex.durationMinutes,
+          primaryOutcome: ex.primaryOutcome,
+          outOfScopeItems: ex.outOfScopeItems,
+          workingCanvasTemplate: ex.workingCanvasTemplate,
+          stages: (ex.stages || []).map((st) => ({
+            ...st,
+            id: generateId('stg'),
+          })),
+        })),
+      });
+      setShowSaveAsModal(false);
+      await loadTemplates();
+      const fresh = (await listAccessibleTemplates(userAccount.uid, userAccount.role === 'admin')).find(
+        (t) => t.id === tplId
+      );
+      if (fresh) await openTemplate(fresh);
+      setStatusMessage(`Saved as new template "${nextTitle}".`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to save as new template.');
+    } finally {
+      setSavingAsNew(false);
     }
   };
 
@@ -470,6 +545,18 @@ export function TemplateStudioView({
               >
                 <Check className="w-3.5 h-3.5 text-[#0B5FFF]" />
                 {savingTemplate ? 'Saving...' : 'Save Template'}
+              </button>
+            )}
+
+            {isGlobalEditor && (
+              <button
+                type="button"
+                disabled={loadingExercises}
+                onClick={openSaveAsModal}
+                className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 whitespace-nowrap"
+              >
+                <Copy className="w-3.5 h-3.5 text-slate-500" />
+                Save as New
               </button>
             )}
 
@@ -522,7 +609,15 @@ export function TemplateStudioView({
             {isOwner && (
               <button
                 type="button"
-                onClick={() => handleDeleteTemplate(selectedTemplate.id)}
+                onClick={() =>
+                  setDeleteModalState({
+                    templateId: selectedTemplate.id,
+                    title: selectedTemplate.title,
+                    exerciseCount: exercises.length,
+                    step: 1,
+                    acknowledged: false,
+                  })
+                }
                 className="text-red-600 hover:text-red-700 font-medium inline-flex items-center gap-1"
               >
                 <Trash2 className="w-3.5 h-3.5" />
@@ -1092,6 +1187,204 @@ export function TemplateStudioView({
               setTemplates((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
             }}
           />
+        )}
+
+        {showSaveAsModal && (
+          <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[2px] flex items-center justify-center p-4">
+            <form
+              onSubmit={handleSaveAsNewTemplate}
+              className="bg-white border border-slate-200 rounded-2xl w-full max-w-lg overflow-hidden shadow-xl"
+            >
+              <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+                <div>
+                  <h2 className="font-display text-lg font-semibold text-slate-900">
+                    Save as New Template
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Creates an independent copy with all variables and {exercises.length} exercise(s).
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowSaveAsModal(false)}
+                  className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg"
+                  aria-label="Close modal"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="p-6 space-y-4">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                    New Template Title
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    maxLength={180}
+                    value={saveAsTitle}
+                    onChange={(e) => setSaveAsTitle(e.target.value)}
+                    placeholder="Enter new template title..."
+                    className="w-full px-3.5 py-2 text-sm text-slate-900 bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#0B5FFF]"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                    Description
+                  </label>
+                  <textarea
+                    rows={3}
+                    maxLength={1200}
+                    value={saveAsDescription}
+                    onChange={(e) => setSaveAsDescription(e.target.value)}
+                    placeholder="Template overview..."
+                    className="w-full px-3.5 py-2 text-sm text-slate-700 bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#0B5FFF]"
+                  />
+                </div>
+
+                <label className="flex items-start gap-2.5 p-3 rounded-lg border border-slate-200 bg-slate-50/70 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={saveAsCatalogVisible}
+                    onChange={(e) => setSaveAsCatalogVisible(e.target.checked)}
+                    className="mt-0.5"
+                  />
+                  <span className="text-xs text-slate-700 leading-relaxed">
+                    <strong className="text-slate-900">Publish to Team Catalog</strong> — allow other
+                    verified architects to view in Read-Only mode and launch customer workshops.
+                  </span>
+                </label>
+              </div>
+
+              <div className="px-6 py-4 border-t border-slate-200 bg-slate-50 flex items-center justify-end gap-3">
+                <button
+                  type="button"
+                  onClick={() => setShowSaveAsModal(false)}
+                  className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingAsNew || !saveAsTitle.trim()}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#0B5FFF] rounded-lg hover:bg-[#094CD1] disabled:opacity-60"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  {savingAsNew ? 'Creating Copy...' : 'Save as New Template'}
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+
+        {deleteModalState && (
+          <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[2px] flex items-center justify-center p-4">
+            <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-md overflow-hidden shadow-xl">
+              <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-8 h-8 rounded-lg bg-red-50 text-red-600 flex items-center justify-center shrink-0">
+                    <AlertTriangle className="w-4 h-4" />
+                  </div>
+                  <h2 className="font-display text-base font-semibold text-slate-900">
+                    {deleteModalState.step === 1
+                      ? 'Delete Workshop Template?'
+                      : 'Final Confirmation Required'}
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  disabled={deletingTemplate}
+                  onClick={() => setDeleteModalState(null)}
+                  className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg"
+                  aria-label="Close modal"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="p-6 space-y-4 text-xs text-slate-600 leading-relaxed">
+                {deleteModalState.step === 1 ? (
+                  <>
+                    <p>
+                      You are about to delete{' '}
+                      <strong className="text-slate-900">{deleteModalState.title}</strong> along with
+                      its <strong className="text-slate-900">{deleteModalState.exerciseCount}</strong>{' '}
+                      exercise(s).
+                    </p>
+                    <p className="p-3 rounded-lg border border-slate-200 bg-slate-50 text-slate-600">
+                      Existing customer Workshop Instances already launched from this template will
+                      remain intact, but this master blueprint will be removed from the catalog.
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <div className="p-3.5 rounded-lg border border-red-200 bg-red-50 text-red-800 space-y-1">
+                      <p className="font-semibold">This action cannot be undone.</p>
+                      <p>
+                        Template <span className="font-semibold">{deleteModalState.title}</span> and
+                        all {deleteModalState.exerciseCount} exercise(s) will be permanently deleted.
+                      </p>
+                    </div>
+                    <label className="flex items-start gap-2.5 p-3 rounded-lg border border-slate-200 bg-white cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={deleteModalState.acknowledged}
+                        onChange={(e) =>
+                          setDeleteModalState({
+                            ...deleteModalState,
+                            acknowledged: e.target.checked,
+                          })
+                        }
+                        className="mt-0.5"
+                      />
+                      <span className="text-slate-700 font-medium">
+                        Yes, permanently delete this workshop template and all its exercises.
+                      </span>
+                    </label>
+                  </>
+                )}
+              </div>
+
+              <div className="px-6 py-4 border-t border-slate-200 bg-slate-50 flex items-center justify-end gap-3">
+                <button
+                  type="button"
+                  disabled={deletingTemplate}
+                  onClick={() => setDeleteModalState(null)}
+                  className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+                {deleteModalState.step === 1 ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDeleteModalState({
+                        ...deleteModalState,
+                        step: 2,
+                      })
+                    }
+                    className="px-4 py-2 text-xs font-medium text-white bg-red-600 rounded-lg hover:bg-red-700"
+                  >
+                    Continue to Final Confirmation
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={deletingTemplate || !deleteModalState.acknowledged}
+                    onClick={() =>
+                      handleDeleteTemplate(deleteModalState.templateId, deleteModalState.title)
+                    }
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-red-600 rounded-lg hover:bg-red-700 disabled:opacity-50"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    {deletingTemplate ? 'Deleting...' : 'Permanently Delete Template'}
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
         )}
       </div>
     );

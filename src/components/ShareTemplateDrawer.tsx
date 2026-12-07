@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { Check, Copy, Globe, KeyRound, Lock, Users, X } from 'lucide-react';
+import { Check, Copy, Globe, KeyRound, Lock, Trash2, Users, X } from 'lucide-react';
 import {
   createTemplateShareCode,
+  deleteTemplateShareCode,
   listArchitectProfiles,
   listTemplateShareCodes,
   updateTemplateSharing,
@@ -28,6 +29,7 @@ export function ShareTemplateDrawer({
   const [writeUserIds, setWriteUserIds] = useState<string[]>(template.writeUserIds || []);
   const [saving, setSaving] = useState(false);
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
+  const [deletingCode, setDeletingCode] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -35,7 +37,7 @@ export function ShareTemplateDrawer({
       try {
         const [profList, codesList] = await Promise.all([
           listArchitectProfiles(),
-          listTemplateShareCodes(currentUid, template.id),
+          listTemplateShareCodes(template.ownerId, template.id),
         ]);
         setProfiles(profList.filter((p) => p.uid !== template.ownerId));
         setShareCodes(codesList);
@@ -102,6 +104,19 @@ export function ShareTemplateDrawer({
     await navigator.clipboard.writeText(code);
     setCopiedCode(code);
     setTimeout(() => setCopiedCode(null), 2000);
+  };
+
+  const handleDeleteCode = async (code: string) => {
+    setDeletingCode(code);
+    setError(null);
+    try {
+      await deleteTemplateShareCode(code);
+      setShareCodes((prev) => prev.filter((item) => item.code !== code));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to delete share code.');
+    } finally {
+      setDeletingCode(null);
+    }
   };
 
   return (
@@ -261,23 +276,36 @@ export function ShareTemplateDrawer({
                         {sc.mode === 'write' ? 'Read-Write' : 'Read-Only'}
                       </span>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => copyText(sc.code)}
-                      className="inline-flex items-center gap-1 text-slate-600 hover:text-slate-900 whitespace-nowrap"
-                    >
-                      {copiedCode === sc.code ? (
-                        <>
-                          <Check className="w-3.5 h-3.5 text-emerald-600" />
-                          Copied
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="w-3.5 h-3.5" />
-                          Copy
-                        </>
-                      )}
-                    </button>
+                    <div className="flex items-center gap-3 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => copyText(sc.code)}
+                        className="inline-flex items-center gap-1 text-slate-600 hover:text-slate-900 whitespace-nowrap"
+                      >
+                        {copiedCode === sc.code ? (
+                          <>
+                            <Check className="w-3.5 h-3.5 text-emerald-600" />
+                            Copied
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3.5 h-3.5" />
+                            Copy
+                          </>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={deletingCode === sc.code}
+                        onClick={() => handleDeleteCode(sc.code)}
+                        className="inline-flex items-center gap-1 text-slate-400 hover:text-red-600 disabled:opacity-50 whitespace-nowrap"
+                        aria-label={`Delete share code ${sc.code}`}
+                        title="Delete share code"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        {deletingCode === sc.code ? 'Deleting...' : 'Delete'}
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>

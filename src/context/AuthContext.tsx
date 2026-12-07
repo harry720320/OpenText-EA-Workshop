@@ -71,14 +71,31 @@ function mapAuthError(err: unknown): { message: string; providerNotEnabled: bool
   };
 }
 
+const inflightSyncs = new Map<string, Promise<UserAccount>>();
+
 async function syncVerifiedUser(user: User): Promise<UserAccount> {
-  // Force-refresh ID token so Firestore rules see email_verified == true in request.auth.token
-  await user.getIdToken(true);
-  return ensureUserAccountAndProfile({
-    uid: user.uid,
-    email: user.email || '',
-    displayName: user.displayName || (user.email ? user.email.split('@')[0] : 'Architect'),
-  });
+  const existing = inflightSyncs.get(user.uid);
+  if (existing) return existing;
+
+  const promise = (async () => {
+    // Force-refresh ID token so Firestore rules see email_verified == true in request.auth.token
+    await user.getIdToken(true);
+    if (!auth.currentUser || auth.currentUser.uid !== user.uid) {
+      throw new Error('Authentication session ended before profile sync completed. Please sign in again.');
+    }
+    return ensureUserAccountAndProfile({
+      uid: user.uid,
+      email: user.email || '',
+      displayName: user.displayName || (user.email ? user.email.split('@')[0] : 'Architect'),
+    });
+  })();
+
+  inflightSyncs.set(user.uid, promise);
+  try {
+    return await promise;
+  } finally {
+    inflightSyncs.delete(user.uid);
+  }
 }
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
@@ -126,9 +143,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setIsVerified(true);
       try {
         const account = await syncVerifiedUser(user);
-        setUserAccount(account);
+        if (auth.currentUser?.uid === user.uid) {
+          setUserAccount(account);
+        }
       } catch (err) {
-        setAuthError(err instanceof Error ? err.message : 'Failed to load architect profile.');
+        if (auth.currentUser?.uid === user.uid) {
+          setAuthError(err instanceof Error ? err.message : 'Failed to load architect profile.');
+        }
       } finally {
         setAuthReady(true);
       }
@@ -164,12 +185,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
     try {
       const cred = await signInWithEmailAndPassword(auth, trimmed, password);
-      await cred.user.reload();
+      if (!cred.user.emailVerified) {
+        await cred.user.reload();
+      }
       setFirebaseUser(cred.user);
       if (cred.user.emailVerified) {
         setIsVerified(true);
         const account = await syncVerifiedUser(cred.user);
-        setUserAccount(account);
+        if (auth.currentUser?.uid === cred.user.uid) {
+          setUserAccount(account);
+        }
       } else {
         setIsVerified(false);
       }

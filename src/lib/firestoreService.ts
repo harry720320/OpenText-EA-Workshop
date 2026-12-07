@@ -12,7 +12,7 @@ import {
   updateDoc,
   where,
 } from 'firebase/firestore';
-import { ADMIN_EMAIL, db, handleFirestoreError, OperationType } from './firebase';
+import { ADMIN_EMAIL, auth, db, handleFirestoreError, OperationType } from './firebase';
 import {
   emptyPublicSummary,
   generateId,
@@ -96,19 +96,29 @@ export async function ensureUserAccountAndProfile(params: {
   }
 
   const data = snap.data() as UserAccount;
+  if (!auth.currentUser || auth.currentUser.uid !== uid) {
+    throw new Error('Authentication session is not active. Please sign in again.');
+  }
+
   const profileRef = doc(db, 'architectProfiles', uid);
+  let profileSnap;
   try {
-    const profileSnap = await getDoc(profileRef);
-    if (!profileSnap.exists()) {
+    profileSnap = await getDoc(profileRef);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, profilePath);
+  }
+
+  if (!profileSnap.exists()) {
+    try {
       await setDoc(profileRef, {
         uid,
         displayName: data.displayName || cleanName,
         role: data.role,
         updatedAt: serverTimestamp(),
       });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, profilePath);
     }
-  } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, profilePath);
   }
   return data;
 }
@@ -427,6 +437,14 @@ export async function createTemplateShareCode(params: {
     return code;
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, `templateShareCodes/${code}`);
+  }
+}
+
+export async function deleteTemplateShareCode(code: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'templateShareCodes', code));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `templateShareCodes/${code}`);
   }
 }
 
