@@ -77,6 +77,10 @@ service cloud.firestore {
         (arr.size() == 0 || arr[0] is map);
     }
 
+    function isValidOptionalTheme(val) {
+      return val == null || (val is map && val.size() <= 20);
+    }
+
     // -------------------------------------------------------------------------
     // Entity Validation Blueprints
     // -------------------------------------------------------------------------
@@ -108,7 +112,7 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'title', 'description', 'ownerId', 'ownerName', 'catalogVisible',
-          'readUserIds', 'writeUserIds', 'variables', 'exerciseCount', 'lastClaimCode', 'createdAt', 'updatedAt'
+          'readUserIds', 'writeUserIds', 'variables', 'exerciseCount', 'styleTheme', 'lastClaimCode', 'createdAt', 'updatedAt'
         ]) &&
         data.title is string && data.title.size() >= 1 && data.title.size() <= 180 &&
         data.description is string && data.description.size() <= 1200 &&
@@ -118,7 +122,8 @@ service cloud.firestore {
         isBoundedStringArray(data.readUserIds, 30, 128) &&
         isBoundedStringArray(data.writeUserIds, 30, 128) &&
         isBoundedMapArray(data.variables, 20) &&
-        data.exerciseCount is int && data.exerciseCount >= 0 && data.exerciseCount <= 30 &&
+        data.exerciseCount is int && data.exerciseCount >= 0 && data.exerciseCount <= 80 &&
+        (!('styleTheme' in data) || isValidOptionalTheme(data.styleTheme)) &&
         (!('lastClaimCode' in data) || (data.lastClaimCode is string && data.lastClaimCode.size() <= 64)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
@@ -133,17 +138,18 @@ service cloud.firestore {
         data.keys().hasOnly([
           'templateId', 'order', 'title', 'purpose', 'durationMinutes',
           'primaryOutcome', 'outOfScopeItems', 'workingCanvasTemplate', 'stages',
-          'createdAt', 'updatedAt'
+          'styleOverride', 'createdAt', 'updatedAt'
         ]) &&
         data.templateId is string && data.templateId == templateId && isValidId(data.templateId) &&
-        data.order is int && data.order >= 0 && data.order <= 100 &&
+        data.order is int && data.order >= 0 && data.order <= 200 &&
         data.title is string && data.title.size() >= 1 && data.title.size() <= 180 &&
         data.purpose is string && data.purpose.size() <= 2500 &&
         data.durationMinutes is int && data.durationMinutes >= 1 && data.durationMinutes <= 480 &&
         data.primaryOutcome is string && data.primaryOutcome.size() <= 2500 &&
         isBoundedStringArray(data.outOfScopeItems, 20, 300) &&
         data.workingCanvasTemplate is string && data.workingCanvasTemplate.size() <= 5000 &&
-        isBoundedMapArray(data.stages, 20) &&
+        isBoundedMapArray(data.stages, 60) &&
+        (!('styleOverride' in data) || isValidOptionalTheme(data.styleOverride)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -169,7 +175,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'hostId', 'hostName', 'sourceTemplateId', 'sourceTemplateTitle',
           'title', 'customerName', 'status', 'variableValues',
-          'parkingLot', 'activeSessionId', 'summaryDeck', 'createdAt', 'updatedAt'
+          'parkingLot', 'activeSessionId', 'summaryDeck', 'styleTheme', 'createdAt', 'updatedAt'
         ]) &&
         data.hostId is string && isValidId(data.hostId) &&
         data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 120 &&
@@ -182,6 +188,7 @@ service cloud.firestore {
         isBoundedMapArray(data.parkingLot, 50) &&
         data.activeSessionId is string && data.activeSessionId.size() <= 128 &&
         isBoundedMapArray(data.summaryDeck, 25) &&
+        (!('styleTheme' in data) || isValidOptionalTheme(data.styleTheme)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -195,11 +202,11 @@ service cloud.firestore {
         data.keys().hasOnly([
           'instanceId', 'hostId', 'order', 'title', 'purpose', 'durationMinutes',
           'primaryOutcome', 'outOfScopeItems', 'workingCanvasTemplate',
-          'confirmedCanvasText', 'isLocked', 'stages', 'createdAt', 'updatedAt'
+          'confirmedCanvasText', 'isLocked', 'stages', 'styleOverride', 'createdAt', 'updatedAt'
         ]) &&
         data.instanceId is string && data.instanceId == instanceId && isValidId(data.instanceId) &&
         data.hostId is string && isValidId(data.hostId) &&
-        data.order is int && data.order >= 0 && data.order <= 100 &&
+        data.order is int && data.order >= 0 && data.order <= 200 &&
         data.title is string && data.title.size() >= 1 && data.title.size() <= 180 &&
         data.purpose is string && data.purpose.size() <= 2500 &&
         data.durationMinutes is int && data.durationMinutes >= 1 && data.durationMinutes <= 480 &&
@@ -208,7 +215,8 @@ service cloud.firestore {
         data.workingCanvasTemplate is string && data.workingCanvasTemplate.size() <= 5000 &&
         data.confirmedCanvasText is string && data.confirmedCanvasText.size() <= 5000 &&
         data.isLocked is bool &&
-        isBoundedMapArray(data.stages, 20) &&
+        isBoundedMapArray(data.stages, 60) &&
+        (!('styleOverride' in data) || isValidOptionalTheme(data.styleOverride)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -245,7 +253,7 @@ service cloud.firestore {
           'instanceId', 'hostId', 'workshopTitle', 'customerName', 'joinCode',
           'isActive', 'acceptingResponses', 'showResultsToAttendees',
           'activeExerciseId', 'activeExerciseTitle', 'activeStageId', 'activeStage',
-          'workingCanvasLive', 'publicSummary', 'createdAt', 'updatedAt'
+          'activeAudienceMode', 'activeTheme', 'workingCanvasLive', 'publicSummary', 'createdAt', 'updatedAt'
         ]) &&
         data.instanceId is string && isValidId(data.instanceId) &&
         data.hostId is string && isValidId(data.hostId) &&
@@ -260,6 +268,8 @@ service cloud.firestore {
         data.activeExerciseTitle is string && data.activeExerciseTitle.size() <= 180 &&
         data.activeStageId is string && data.activeStageId.size() <= 128 &&
         data.activeStage is map &&
+        (!('activeAudienceMode' in data) || (data.activeAudienceMode is string && data.activeAudienceMode in ['interactive', 'mirror_slide', 'hidden_focus', 'custom_message'])) &&
+        (!('activeTheme' in data) || isValidOptionalTheme(data.activeTheme)) &&
         data.workingCanvasLive is string && data.workingCanvasLive.size() <= 5000 &&
         data.publicSummary is map &&
         data.createdAt is timestamp &&
@@ -283,7 +293,10 @@ service cloud.firestore {
         data.instanceId is string && isValidId(data.instanceId) &&
         data.exerciseId is string && isValidId(data.exerciseId) &&
         data.stageId is string && isValidId(data.stageId) &&
-        data.stageType is string && data.stageType in ['poll', 'rating', 'wordcloud', 'opentext', 'structured_feedback', 'consent_vote'] &&
+        data.stageType is string && data.stageType in [
+          'poll', 'rating', 'wordcloud', 'opentext', 'structured_feedback', 'consent_vote',
+          'qa_queue', 'whiteboard', 'matrix_2x2', 'action_register'
+        ] &&
         data.isAnonymous is bool &&
         data.participantLabel is string && data.participantLabel.size() <= 120 &&
         (!data.isAnonymous || data.participantLabel == '') &&
@@ -295,6 +308,60 @@ service cloud.firestore {
         data.reservationOrObjection is string && data.reservationOrObjection.size() <= 1500 &&
         data.proposedAmendment is string && data.proposedAmendment.size() <= 1500 &&
         data.createdAt is timestamp;
+    }
+
+    function isValidBoardItem(data, sessionId) {
+      return data.keys().hasAll([
+          'sessionId', 'instanceId', 'exerciseId', 'stageId', 'kind',
+          'text', 'authorLabel', 'color', 'columnKey', 'x', 'y',
+          'upvotes', 'upvoterTokens', 'status', 'ownerName', 'dueDate',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'sessionId', 'instanceId', 'exerciseId', 'stageId', 'kind',
+          'text', 'authorLabel', 'color', 'columnKey', 'x', 'y',
+          'upvotes', 'upvoterTokens', 'status', 'ownerName', 'dueDate',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.sessionId is string && data.sessionId == sessionId && isValidId(data.sessionId) &&
+        data.instanceId is string && isValidId(data.instanceId) &&
+        data.exerciseId is string && isValidId(data.exerciseId) &&
+        data.stageId is string && isValidId(data.stageId) &&
+        data.kind is string && data.kind in ['qa_question', 'sticky_note', 'matrix_card', 'action_item'] &&
+        data.text is string && data.text.size() >= 1 && data.text.size() <= 1000 &&
+        data.authorLabel is string && data.authorLabel.size() <= 120 &&
+        data.color is string && data.color.size() <= 32 &&
+        data.columnKey is string && data.columnKey.size() <= 80 &&
+        data.x is number && data.x >= 0 && data.x <= 100 &&
+        data.y is number && data.y >= 0 && data.y <= 100 &&
+        data.upvotes is int && data.upvotes >= 0 && data.upvotes <= 5000 &&
+        isBoundedStringArray(data.upvoterTokens, 250, 80) &&
+        data.status is string && data.status in ['open', 'pinned', 'answered', 'agreed', 'in_progress', 'deferred'] &&
+        data.ownerName is string && data.ownerName.size() <= 120 &&
+        data.dueDate is string && data.dueDate.size() <= 40 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCanvasBoard(data, sessionId, stageId) {
+      return data.keys().hasAll([
+          'sessionId', 'instanceId', 'exerciseId', 'stageId', 'hostId',
+          'stageTitle', 'backgroundStyle', 'elementsJson', 'snapshotUrl', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'sessionId', 'instanceId', 'exerciseId', 'stageId', 'hostId',
+          'stageTitle', 'backgroundStyle', 'elementsJson', 'snapshotUrl', 'updatedAt'
+        ]) &&
+        data.sessionId is string && data.sessionId == sessionId && isValidId(data.sessionId) &&
+        data.instanceId is string && isValidId(data.instanceId) &&
+        data.exerciseId is string && isValidId(data.exerciseId) &&
+        data.stageId is string && data.stageId == stageId && isValidId(data.stageId) &&
+        data.hostId is string && isValidId(data.hostId) &&
+        data.stageTitle is string && data.stageTitle.size() <= 180 &&
+        data.backgroundStyle is string && data.backgroundStyle in ['blank', 'dot_grid', 'lined', 'quadrant'] &&
+        data.elementsJson is string && data.elementsJson.size() <= 120000 &&
+        data.snapshotUrl is string && data.snapshotUrl.size() <= 60000 &&
+        data.updatedAt is timestamp;
     }
 
     // -------------------------------------------------------------------------
@@ -435,9 +502,9 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         (
           isAdmin() ||
-          // Action 1: Owner or Read-Write collaborator edits content/variables/exercises count
+          // Action 1: Owner or Read-Write collaborator edits content/variables/theme/exercises count
           (canEditTemplate(existing()) &&
-           incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'variables', 'exerciseCount', 'updatedAt'])) ||
+           incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'variables', 'exerciseCount', 'styleTheme', 'updatedAt'])) ||
           // Action 2: Owner updates sharing permissions & catalog visibility
           (isOpenTextUser() && existing().ownerId == request.auth.uid &&
            incoming().diff(existing()).affectedKeys().hasOnly(['catalogVisible', 'readUserIds', 'writeUserIds', 'updatedAt'])) ||
@@ -476,7 +543,7 @@ service cloud.firestore {
           canEditTemplate(get(/databases/$(database)/documents/workshopTemplates/$(templateId)).data) &&
           incoming().diff(existing()).affectedKeys().hasOnly([
             'order', 'title', 'purpose', 'durationMinutes', 'primaryOutcome',
-            'outOfScopeItems', 'workingCanvasTemplate', 'stages', 'updatedAt'
+            'outOfScopeItems', 'workingCanvasTemplate', 'stages', 'styleOverride', 'updatedAt'
           ]);
 
         allow delete: if isValidId(templateId) && isValidId(exerciseId) &&
@@ -535,13 +602,13 @@ service cloud.firestore {
         (
           isAdmin() ||
           (isOpenTextUser() && existing().hostId == request.auth.uid && (
-            // Action 1: Update customer parameters before/during workshop
-            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'customerName', 'variableValues', 'updatedAt']) ||
+            // Action 1: Update customer parameters or theme before/during workshop
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'customerName', 'variableValues', 'styleTheme', 'updatedAt']) ||
             // Action 2: Transition lifecycle status or attach live session
             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'activeSessionId', 'updatedAt']) ||
             // Action 3: Append or update parking lot items during workshop
             incoming().diff(existing()).affectedKeys().hasOnly(['parkingLot', 'updatedAt']) ||
-            // Action 4: Save AI-generated summary slides onto instance
+            // Action 4: Save AI-generated or data-direct summary slides onto instance
             incoming().diff(existing()).affectedKeys().hasOnly(['summaryDeck', 'status', 'updatedAt'])
           ))
         );
@@ -581,7 +648,7 @@ service cloud.firestore {
                // Action 1: Pre-workshop parameter/stage edits before lock
                incoming().diff(existing()).affectedKeys().hasOnly([
                  'order', 'title', 'purpose', 'durationMinutes', 'primaryOutcome',
-                 'outOfScopeItems', 'workingCanvasTemplate', 'stages', 'updatedAt'
+                 'outOfScopeItems', 'workingCanvasTemplate', 'stages', 'styleOverride', 'updatedAt'
                ]) ||
                // Action 2: Sponsor confirmation & lock decision
                incoming().diff(existing()).affectedKeys().hasOnly([
@@ -651,15 +718,16 @@ service cloud.firestore {
         (
           isAdmin() ||
           (isOpenTextUser() && existing().hostId == request.auth.uid && (
-            // Action 1: Advance exercise / stage or toggle response/summary flags
+            // Action 1: Advance exercise / stage or toggle response/summary/audience-focus/theme flags
             incoming().diff(existing()).affectedKeys().hasOnly([
               'isActive', 'acceptingResponses', 'showResultsToAttendees',
               'activeExerciseId', 'activeExerciseTitle', 'activeStageId', 'activeStage',
+              'activeAudienceMode', 'activeTheme',
               'workingCanvasLive', 'publicSummary', 'updatedAt'
             ]) ||
-            // Action 2: Publish live working canvas or aggregated non-PII public summary
+            // Action 2: Publish live working canvas, audience mode override, or aggregated non-PII public summary
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'workingCanvasLive', 'publicSummary', 'showResultsToAttendees', 'updatedAt'
+              'workingCanvasLive', 'publicSummary', 'showResultsToAttendees', 'activeAudienceMode', 'updatedAt'
             ])
           ))
         );
@@ -693,6 +761,117 @@ service cloud.firestore {
           exists(/databases/$(database)/documents/liveSessions/$(sessionId)) &&
           get(/databases/$(database)/documents/liveSessions/$(sessionId)).data.hostId == request.auth.uid
         );
+      }
+
+      // Real-Time Collaborative Board Items (Q&A queue, sticky-note whiteboard, 2x2 matrix, action register)
+      match /boardItems/{itemId} {
+        allow get: if isValidId(sessionId) && isValidId(itemId) &&
+          exists(/databases/$(database)/documents/liveSessions/$(sessionId)) &&
+          (
+            get(/databases/$(database)/documents/liveSessions/$(sessionId)).data.isActive == true ||
+            isAdmin() ||
+            (isOpenTextUser() && get(/databases/$(database)/documents/liveSessions/$(sessionId)).data.hostId == request.auth.uid)
+          );
+
+        allow list: if isValidId(sessionId) &&
+          exists(/databases/$(database)/documents/liveSessions/$(sessionId)) &&
+          (
+            get(/databases/$(database)/documents/liveSessions/$(sessionId)).data.isActive == true ||
+            isAdmin() ||
+            (isOpenTextUser() && get(/databases/$(database)/documents/liveSessions/$(sessionId)).data.hostId == request.auth.uid)
+          );
+
+        allow create: if isValidId(sessionId) && isValidId(itemId) &&
+          isValidBoardItem(incoming(), sessionId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/liveSessions/$(sessionId)) &&
+          (
+            isAdmin() ||
+            (isOpenTextUser() && get(/databases/$(database)/documents/liveSessions/$(sessionId)).data.hostId == request.auth.uid) ||
+            (
+              get(/databases/$(database)/documents/liveSessions/$(sessionId)).data.isActive == true &&
+              get(/databases/$(database)/documents/liveSessions/$(sessionId)).data.acceptingResponses == true &&
+              get(/databases/$(database)/documents/liveSessions/$(sessionId)).data.instanceId == incoming().instanceId &&
+              get(/databases/$(database)/documents/liveSessions/$(sessionId)).data.activeExerciseId == incoming().exerciseId &&
+              get(/databases/$(database)/documents/liveSessions/$(sessionId)).data.activeStageId == incoming().stageId &&
+              incoming().upvotes == 0 &&
+              incoming().upvoterTokens.size() == 0
+            )
+          );
+
+        allow update: if isValidId(sessionId) && isValidId(itemId) &&
+          isValidBoardItem(incoming(), sessionId) &&
+          incoming().sessionId == existing().sessionId &&
+          incoming().instanceId == existing().instanceId &&
+          incoming().exerciseId == existing().exerciseId &&
+          incoming().stageId == existing().stageId &&
+          incoming().kind == existing().kind &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/liveSessions/$(sessionId)) &&
+          (
+            isAdmin() ||
+            (isOpenTextUser() &&
+             get(/databases/$(database)/documents/liveSessions/$(sessionId)).data.hostId == request.auth.uid &&
+             incoming().diff(existing()).affectedKeys().hasOnly([
+               'text', 'color', 'columnKey', 'x', 'y', 'upvotes', 'upvoterTokens', 'status', 'ownerName', 'dueDate', 'updatedAt'
+             ])) ||
+            // Guest attendee atomic upvote on active stage
+            (get(/databases/$(database)/documents/liveSessions/$(sessionId)).data.isActive == true &&
+             get(/databases/$(database)/documents/liveSessions/$(sessionId)).data.acceptingResponses == true &&
+             get(/databases/$(database)/documents/liveSessions/$(sessionId)).data.activeStageId == existing().stageId &&
+             incoming().diff(existing()).affectedKeys().hasOnly(['upvotes', 'upvoterTokens', 'updatedAt']) &&
+             incoming().upvotes == existing().upvotes + 1 &&
+             incoming().upvoterTokens.size() == existing().upvoterTokens.size() + 1 &&
+             incoming().upvoterTokens.hasAll(existing().upvoterTokens))
+          );
+
+        allow delete: if isValidId(sessionId) && isValidId(itemId) &&
+          exists(/databases/$(database)/documents/liveSessions/$(sessionId)) &&
+          (isAdmin() || (isOpenTextUser() && get(/databases/$(database)/documents/liveSessions/$(sessionId)).data.hostId == request.auth.uid));
+      }
+
+      // Facilitator Drawing Canvas Snapshots (Host-only writes, active-session view-only reads)
+      match /canvasBoards/{stageId} {
+        allow get: if isValidId(sessionId) && isValidId(stageId) &&
+          exists(/databases/$(database)/documents/liveSessions/$(sessionId)) &&
+          (
+            get(/databases/$(database)/documents/liveSessions/$(sessionId)).data.isActive == true ||
+            isAdmin() ||
+            (isOpenTextUser() && get(/databases/$(database)/documents/liveSessions/$(sessionId)).data.hostId == request.auth.uid)
+          );
+
+        allow list: if isValidId(sessionId) &&
+          exists(/databases/$(database)/documents/liveSessions/$(sessionId)) &&
+          (
+            get(/databases/$(database)/documents/liveSessions/$(sessionId)).data.isActive == true ||
+            isAdmin() ||
+            (isOpenTextUser() && get(/databases/$(database)/documents/liveSessions/$(sessionId)).data.hostId == request.auth.uid)
+          );
+
+        allow create: if isValidId(sessionId) && isValidId(stageId) &&
+          isOpenTextUser() &&
+          isValidCanvasBoard(incoming(), sessionId, stageId) &&
+          incoming().hostId == request.auth.uid &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/liveSessions/$(sessionId)) &&
+          (isAdmin() || get(/databases/$(database)/documents/liveSessions/$(sessionId)).data.hostId == request.auth.uid);
+
+        allow update: if isValidId(sessionId) && isValidId(stageId) &&
+          isOpenTextUser() &&
+          isValidCanvasBoard(incoming(), sessionId, stageId) &&
+          incoming().sessionId == existing().sessionId &&
+          incoming().instanceId == existing().instanceId &&
+          incoming().hostId == existing().hostId &&
+          incoming().stageId == existing().stageId &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/liveSessions/$(sessionId)) &&
+          (isAdmin() || get(/databases/$(database)/documents/liveSessions/$(sessionId)).data.hostId == request.auth.uid);
+
+        allow delete: if isValidId(sessionId) && isValidId(stageId) &&
+          exists(/databases/$(database)/documents/liveSessions/$(sessionId)) &&
+          (isAdmin() || (isOpenTextUser() && get(/databases/$(database)/documents/liveSessions/$(sessionId)).data.hostId == request.auth.uid));
       }
     }
   }

@@ -15,14 +15,23 @@ export function LiveResultsViz({ stage, summary, compact = false }: LiveResultsV
   const prefersReducedMotion = useReducedMotion();
   const [imgFailed, setImgFailed] = useState(false);
 
-  if (stage.stageType === 'facilitator_slide') {
+  if (stage.stageType === 'facilitator_slide' || stage.stageType === 'presentation_slide') {
+    const bullets = stage.facilitatorView?.bullets?.filter(Boolean) || [];
     return (
       <div className="rounded-xl border border-slate-200 bg-slate-50 overflow-hidden grid grid-cols-1 md:grid-cols-12 items-stretch">
         <div className="md:col-span-8 p-6 space-y-2.5 flex flex-col justify-center">
-          <p className="text-xs font-semibold text-[#0B5FFF]">Executive Framing</p>
-          <p className="text-base text-slate-800 leading-relaxed whitespace-pre-wrap">
-            {stage.description || stage.prompt}
-          </p>
+          <p className="text-xs font-semibold text-[#0B5FFF]">Presentation Briefing</p>
+          {bullets.length > 0 ? (
+            <ul className="space-y-1.5 text-sm text-slate-800 list-disc pl-4">
+              {bullets.map((b, i) => (
+                <li key={i}>{b}</li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-base text-slate-800 leading-relaxed whitespace-pre-wrap">
+              {stage.description || stage.prompt}
+            </p>
+          )}
         </div>
         <div className="md:col-span-4 relative min-h-[140px] bg-gradient-to-br from-slate-100 to-blue-50 border-t md:border-t-0 md:border-l border-slate-200">
           {!imgFailed && (
@@ -35,6 +44,72 @@ export function LiveResultsViz({ stage, summary, compact = false }: LiveResultsV
             />
           )}
         </div>
+      </div>
+    );
+  }
+
+  if (stage.stageType === 'agenda_break') {
+    return (
+      <div className="p-5 rounded-xl border border-slate-200 bg-slate-50 space-y-2 text-xs">
+        <p className="font-semibold text-[#0B5FFF]">
+          {stage.agendaConfig?.mode === 'break' ? 'Break Transition' : 'Workshop Agenda'}
+        </p>
+        {(stage.agendaConfig?.items || []).map((it, idx) => (
+          <div key={idx} className="flex items-center justify-between gap-3 py-1 border-b border-slate-200/60 last:border-0">
+            <span className="font-medium text-slate-800">
+              {it.time ? `${it.time} · ` : ''}{it.title}
+            </span>
+            <span className="font-mono text-slate-500">{it.durationMinutes}m</span>
+          </div>
+        ))}
+      </div>
+    );
+  }
+
+  if (stage.stageType === 'media_slide') {
+    return (
+      <div className="p-5 rounded-xl border border-slate-200 bg-slate-50 space-y-2 text-xs">
+        {stage.mediaConfig?.url && stage.mediaConfig.kind !== 'video' && (
+          <img
+            src={stage.mediaConfig.url}
+            alt={stage.mediaConfig.altText || stage.title}
+            className="max-h-56 rounded-lg border border-slate-200 object-contain bg-white"
+          />
+        )}
+        <p className="text-slate-700">{stage.mediaConfig?.caption || stage.description || stage.prompt}</p>
+      </div>
+    );
+  }
+
+  if (stage.stageType === 'qa_queue' && (summary.qaTopQuestions || []).length > 0) {
+    return (
+      <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+        {(summary.qaTopQuestions || []).map((q, idx) => (
+          <div key={idx} className="p-3 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-between gap-3 text-xs">
+            <div className="min-w-0">
+              <p className="font-medium text-slate-900">{q.text}</p>
+              <p className="text-[11px] text-slate-500">{q.authorLabel} · {q.status}</p>
+            </div>
+            <span className="font-mono font-semibold text-[#0B5FFF] shrink-0">{q.upvotes} votes</span>
+          </div>
+        ))}
+      </div>
+    );
+  }
+
+  if (
+    (stage.stageType === 'whiteboard' ||
+      stage.stageType === 'matrix_2x2' ||
+      stage.stageType === 'action_register') &&
+    summary.textHighlights.length > 0
+  ) {
+    return (
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 max-h-72 overflow-y-auto pr-1">
+        {summary.textHighlights.map((txt, idx) => (
+          <div key={idx} className="p-3 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-800">
+            {txt}
+          </div>
+        ))}
       </div>
     );
   }

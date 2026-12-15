@@ -28,15 +28,25 @@ import {
   updateInstanceParkingLot,
   updateLiveSessionStage,
 } from '../lib/firestoreService';
-import { computeStageSummary, generateId } from '../lib/templateUtils';
+import {
+  computeStageSummary,
+  DEFAULT_WORKSHOP_THEME,
+  ensureAccessibleTheme,
+  generateId,
+  isNonInteractiveSlideType,
+  STAGE_TYPE_LABEL,
+} from '../lib/templateUtils';
 import type {
   AttendeeResponse,
+  AudienceViewMode,
+  BoardItem,
   InstanceExercise,
   LiveSession,
   ParkingLotItem,
-  StageType,
   WorkshopInstance,
 } from '../types/workshop';
+import { CollaborativeStagePanel } from './CollaborativeStagePanel';
+import { DrawingCanvasStage } from './DrawingCanvasStage';
 import { LiveResultsViz } from './LiveResultsViz';
 
 interface LiveHostConsoleProps {
@@ -50,16 +60,16 @@ interface LiveHostConsoleProps {
 }
 
 const STAGE_BACKDROP_IMG = '/src/assets/images/workshop_stage_backdrop_1796511565661.jpg';
-
-const STAGE_TYPE_LABEL: Record<StageType, string> = {
-  facilitator_slide: 'Briefing Slide',
-  poll: 'Live Poll',
-  rating: 'Alignment Pulse',
-  wordcloud: 'Word Cloud',
-  opentext: 'Open Prompt',
-  structured_feedback: 'Red-Team Matrix',
-  consent_vote: 'Consent Vote',
-};
+const COLLABORATIVE_OR_SLIDE_TYPES = new Set([
+  'presentation_slide',
+  'facilitator_slide',
+  'agenda_break',
+  'media_slide',
+  'qa_queue',
+  'whiteboard',
+  'matrix_2x2',
+  'action_register',
+]);
 
 export function LiveHostConsole({
   instance,
@@ -73,6 +83,7 @@ export function LiveHostConsole({
   const prefersReducedMotion = useReducedMotion();
   const [session, setSession] = useState<LiveSession>(initialSession);
   const [responses, setResponses] = useState<AttendeeResponse[]>([]);
+  const [boardItems, setBoardItems] = useState<BoardItem[]>([]);
   const [canvasDraft, setCanvasDraft] = useState<string>(initialSession.workingCanvasLive || '');
   const [parkingText, setParkingText] = useState('');
   const [parkingItems, setParkingItems] = useState<ParkingLotItem[]>(instance.parkingLot || []);
@@ -143,10 +154,47 @@ export function LiveHostConsole({
     return unsub;
   }, [session.id]);
 
+  useEffect(() => {
+    const path = `liveSessions/${session.id}/boardItems`;
+    const q = query(collection(db, 'liveSessions', session.id, 'boardItems'), limit(300));
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        const list = snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<BoardItem, 'id'>),
+        }));
+        setBoardItems(list);
+      },
+      (err) => {
+        handleFirestoreError(err, OperationType.LIST, path);
+      }
+    );
+    return unsub;
+  }, [session.id]);
+
   const liveSummary = useMemo(
-    () => computeStageSummary(currentStage, responses),
-    [currentStage, responses]
+    () => computeStageSummary(currentStage, responses, boardItems),
+    [currentStage, responses, boardItems]
   );
+
+  const effectiveTheme = useMemo(
+    () =>
+      ensureAccessibleTheme(
+        currentStage?.styleOverride ||
+          currentExercise?.styleOverride ||
+          instance.styleTheme ||
+          DEFAULT_WORKSHOP_THEME
+      ),
+    [currentStage?.styleOverride, currentExercise?.styleOverride, instance.styleTheme]
+  );
+
+  const effectiveAudienceMode: AudienceViewMode =
+    session.activeAudienceMode ||
+    currentStage?.audienceView?.mode ||
+    (currentStage && isNonInteractiveSlideType(currentStage.stageType)
+      ? 'mirror_slide'
+      : 'interactive');
 
   useEffect(() => {
     setTimerRunning(false);
@@ -190,7 +238,13 @@ export function LiveHostConsole({
       ex.id === currentExercise?.id
         ? canvasDraft
         : ex.confirmedCanvasText || ex.workingCanvasTemplate || '';
-    const nextSummary = computeStageSummary(st, responses);
+    const nextSummary = computeStageSummary(st, responses, boardItems);
+    const nextAudMode: AudienceViewMode =
+      st.audienceView?.mode ||
+      (isNonInteractiveSlideType(st.stageType) ? 'mirror_slide' : 'interactive');
+    const nextTheme = ensureAccessibleTheme(
+      st.styleOverride || ex.styleOverride || instance.styleTheme || DEFAULT_WORKSHOP_THEME
+    );
 
     setCanvasDraft(nextCanvas);
     const updated: LiveSession = {
@@ -199,6 +253,8 @@ export function LiveHostConsole({
       activeExerciseTitle: ex.title,
       activeStageId: st.id,
       activeStage: st,
+      activeAudienceMode: nextAudMode,
+      activeTheme: nextTheme,
       workingCanvasLive: nextCanvas,
       publicSummary: nextSummary,
     };
@@ -213,6 +269,8 @@ export function LiveHostConsole({
       showResultsToAttendees: session.showResultsToAttendees,
       workingCanvasLive: nextCanvas,
       publicSummary: nextSummary,
+      activeAudienceMode: nextAudMode,
+      activeTheme: nextTheme,
     });
   };
 
@@ -228,6 +286,8 @@ export function LiveHostConsole({
       showResultsToAttendees: session.showResultsToAttendees,
       workingCanvasLive: canvasDraft,
       publicSummary: liveSummary,
+      activeAudienceMode: effectiveAudienceMode,
+      activeTheme: effectiveTheme,
     });
   };
 
@@ -239,6 +299,17 @@ export function LiveHostConsole({
       workingCanvasLive: canvasDraft,
       publicSummary: liveSummary,
       showResultsToAttendees: next,
+    });
+  };
+
+  const handleOverrideAudienceMode = async (mode: AudienceViewMode) => {
+    setSession({ ...session, activeAudienceMode: mode });
+    await publishLiveCanvasAndSummary({
+      sessionId: session.id,
+      workingCanvasLive: canvasDraft,
+      publicSummary: liveSummary,
+      showResultsToAttendees: session.showResultsToAttendees,
+      activeAudienceMode: mode,
     });
   };
 
@@ -305,8 +376,7 @@ export function LiveHostConsole({
   const nextInteractiveIdx = flattenedSteps.findIndex(
     (step, idx) =>
       idx > currentStepIdx &&
-      (step.exercise.stages?.[step.stageIndex]?.stageType || 'facilitator_slide') !==
-        'facilitator_slide'
+      !isNonInteractiveSlideType(step.exercise.stages?.[step.stageIndex]?.stageType || 'presentation_slide')
   );
 
   return (
@@ -457,22 +527,26 @@ export function LiveHostConsole({
             {/* Crisp Stage Meta Bar */}
             <div className="px-8 py-4 border-b border-slate-100 bg-slate-50/70 flex flex-wrap items-center justify-between gap-4 text-xs">
               <div className="flex items-center gap-2.5 text-slate-500">
-                <span className="font-mono font-semibold text-[#0B5FFF] tabular-nums">
-                  Stage {String(currentStepIdx + 1).padStart(2, '0')} /{' '}
+                <span className="font-mono font-semibold tabular-nums" style={{ color: effectiveTheme.primaryColor }}>
+                  Page {String(currentStepIdx + 1).padStart(2, '0')} /{' '}
                   {String(flattenedSteps.length).padStart(2, '0')}
                 </span>
                 <span aria-hidden="true">·</span>
                 <span className="font-medium text-slate-800">
-                  {STAGE_TYPE_LABEL[currentStage.stageType] || 'Stage'}
+                  {STAGE_TYPE_LABEL[currentStage.stageType] || 'Page'}
                 </span>
                 <span aria-hidden="true">·</span>
-                <span>
-                  {currentStage.stageType === 'facilitator_slide'
-                    ? 'Briefing'
-                    : currentStage.isAnonymous
-                    ? 'Anonymous Input'
-                    : 'Identified Input'}
-                </span>
+                <select
+                  value={effectiveAudienceMode}
+                  onChange={(e) => void handleOverrideAudienceMode(e.target.value as AudienceViewMode)}
+                  className="px-2 py-1 text-[11px] font-medium bg-white border border-slate-200 rounded-md text-slate-700"
+                  title="Control what attendees currently see on their devices"
+                >
+                  <option value="interactive">Audience: Interactive</option>
+                  <option value="mirror_slide">Audience: Mirror Slide</option>
+                  <option value="hidden_focus">Audience: Hide Screen (Focus Here)</option>
+                  <option value="custom_message">Audience: Custom Directive</option>
+                </select>
               </div>
 
               <div className="flex items-center gap-3">
@@ -511,7 +585,7 @@ export function LiveHostConsole({
                 </div>
 
                 <span className="font-mono tabular-nums text-slate-900 font-semibold">
-                  {liveSummary.totalResponses} response{liveSummary.totalResponses === 1 ? '' : 's'}
+                  {liveSummary.totalResponses} input{liveSummary.totalResponses === 1 ? '' : 's'}
                 </span>
               </div>
             </div>
@@ -525,32 +599,71 @@ export function LiveHostConsole({
                 exit={prefersReducedMotion ? undefined : { opacity: 0, y: -6 }}
                 transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
                 className="p-8 space-y-6"
+                style={{
+                  backgroundColor: effectiveTheme.surfaceColor,
+                  color: effectiveTheme.textColor,
+                  fontFamily: effectiveTheme.bodyFont,
+                }}
               >
                 <div className="space-y-3">
-                  <h1 className="font-display text-2xl md:text-4xl font-bold text-slate-900 text-balance leading-tight tracking-tight">
+                  <h1
+                    className="font-display text-2xl md:text-4xl font-bold text-balance leading-tight tracking-tight"
+                    style={{ fontFamily: effectiveTheme.headingFont, color: effectiveTheme.textColor }}
+                  >
                     {currentStage.prompt || currentStage.title}
                   </h1>
-                  {currentStage.description && currentStage.stageType !== 'facilitator_slide' && (
-                    <p className="text-base text-slate-600 leading-relaxed max-w-3xl">
-                      {currentStage.description}
-                    </p>
-                  )}
+                  {currentStage.description &&
+                    currentStage.stageType !== 'facilitator_slide' &&
+                    currentStage.stageType !== 'presentation_slide' && (
+                      <p
+                        className="text-base leading-relaxed max-w-3xl"
+                        style={{ color: effectiveTheme.mutedTextColor }}
+                      >
+                        {currentStage.description}
+                      </p>
+                    )}
                 </div>
 
-                <LiveResultsViz stage={currentStage} summary={liveSummary} />
+                {currentStage.stageType === 'drawing_canvas' ? (
+                  <DrawingCanvasStage
+                    role="host"
+                    sessionId={session.id}
+                    instanceId={instance.id}
+                    exerciseId={currentExercise?.id || session.activeExerciseId}
+                    hostId={instance.hostId}
+                    stage={currentStage}
+                    theme={effectiveTheme}
+                  />
+                ) : COLLABORATIVE_OR_SLIDE_TYPES.has(currentStage.stageType) ? (
+                  <CollaborativeStagePanel
+                    role="host"
+                    sessionId={session.id}
+                    instanceId={instance.id}
+                    exerciseId={currentExercise?.id || session.activeExerciseId}
+                    stage={currentStage}
+                    boardItems={boardItems}
+                    acceptingResponses={session.acceptingResponses}
+                    theme={effectiveTheme}
+                  />
+                ) : (
+                  <LiveResultsViz stage={currentStage} summary={liveSummary} />
+                )}
 
-                {currentStage.facilitatorNote && (
-                  <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/80 text-xs text-slate-700 space-y-1">
+                {(currentStage.facilitatorNote || currentStage.facilitatorView?.privateCue) && (
+                  <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/90 text-xs text-slate-700 space-y-1">
                     <p className="font-semibold text-slate-900">Host Facilitation Cue</p>
-                    <p className="leading-relaxed">{currentStage.facilitatorNote}</p>
+                    <p className="leading-relaxed">
+                      {currentStage.facilitatorView?.privateCue || currentStage.facilitatorNote}
+                    </p>
                   </div>
                 )}
 
-                {currentStage.stageType === 'facilitator_slide' && (
-                  <div className="p-4 rounded-xl border border-[#0B5FFF]/25 bg-[#0B5FFF]/5 flex flex-wrap items-center justify-between gap-3 text-xs">
-                    <span className="text-slate-700">
-                      Presentation-only slide — attendees see a live briefing screen until you open
-                      an interactive stage.
+                {isNonInteractiveSlideType(currentStage.stageType) && (
+                  <div className="p-4 rounded-xl border border-[#0B5FFF]/25 bg-[#0B5FFF]/5 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-800">
+                    <span>
+                      {effectiveAudienceMode === 'hidden_focus'
+                        ? 'Attendee devices are currently hidden ("Eyes on Main Screen").'
+                        : 'Attendee devices are mirroring this briefing content.'}
                     </span>
                     {nextInteractiveIdx !== -1 && (
                       <button
@@ -558,7 +671,7 @@ export function LiveHostConsole({
                         onClick={() => goToStep(nextInteractiveIdx)}
                         className="px-3.5 py-1.5 font-medium text-white bg-[#0B5FFF] rounded-lg hover:bg-[#094CD1] whitespace-nowrap"
                       >
-                        Open Attendee Input (Stage {nextInteractiveIdx + 1})
+                        Jump to Next Activity (Page {nextInteractiveIdx + 1})
                       </button>
                     )}
                   </div>

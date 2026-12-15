@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   Calendar,
   Check,
@@ -9,19 +10,26 @@ import {
   Presentation,
   Search,
   Sparkles,
+  Trash2,
+  X,
 } from 'lucide-react';
 import {
+  deleteWorkshopInstance,
   getInstanceExercises,
   getTemplateExercises,
   listAccessibleTemplates,
   listMyWorkshopInstances,
+  listSessionBoardItems,
+  listSessionCanvasBoards,
   listSessionResponses,
   startOrResumeLiveSession,
   updateInstanceParameters,
 } from '../lib/firestoreService';
-import { computeStageSummary } from '../lib/templateUtils';
+import { computeStageSummary, isNonInteractiveSlideType } from '../lib/templateUtils';
 import type {
   AttendeeResponse,
+  BoardItem,
+  CanvasBoardSnapshot,
   InstanceExercise,
   LiveSession,
   UserAccount,
@@ -51,6 +59,10 @@ export function MyWorkshopsView({
   const [selectedInstance, setSelectedInstance] = useState<WorkshopInstance | null>(null);
   const [exercises, setExercises] = useState<InstanceExercise[]>([]);
   const [responses, setResponses] = useState<AttendeeResponse[]>([]);
+  const [boardItems, setBoardItems] = useState<BoardItem[]>([]);
+  const [canvasBoards, setCanvasBoards] = useState<CanvasBoardSnapshot[]>([]);
+  const [detailsLoadedId, setDetailsLoadedId] = useState<string | null>(null);
+  const [autoGenerateSummary, setAutoGenerateSummary] = useState(false);
   const [sourceTemplate, setSourceTemplate] = useState<WorkshopTemplate | null>(null);
   const [activeTab, setActiveTab] = useState<'prep' | 'review' | 'summary'>('prep');
 
@@ -62,6 +74,12 @@ export function MyWorkshopsView({
   const [customerName, setCustomerName] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [deleteModalState, setDeleteModalState] = useState<{
+    instance: WorkshopInstance;
+    step: 1 | 2;
+    acknowledged: boolean;
+  } | null>(null);
+  const [deletingInstance, setDeletingInstance] = useState(false);
 
   const loadInstances = async () => {
     setLoading(true);
@@ -84,8 +102,14 @@ export function MyWorkshopsView({
     void loadInstances();
   }, [userAccount.uid, initialInstanceId]);
 
-  const openInstance = async (inst: WorkshopInstance, tab: 'prep' | 'review' | 'summary' = 'prep') => {
+  const openInstance = async (
+    inst: WorkshopInstance,
+    tab: 'prep' | 'review' | 'summary' = 'prep',
+    autoGenerate = false
+  ) => {
     setSelectedInstance(inst);
+    setDetailsLoadedId(null);
+    setAutoGenerateSummary(autoGenerate);
     setParamValues(inst.variableValues || {});
     setInstanceTitle(inst.title);
     setCustomerName(inst.customerName);
@@ -101,11 +125,20 @@ export function MyWorkshopsView({
       setSourceTemplate(allTemplates.find((t) => t.id === inst.sourceTemplateId) || null);
 
       if (inst.activeSessionId) {
-        const respList = await listSessionResponses(inst.activeSessionId);
+        const [respList, boardList, canvasList] = await Promise.all([
+          listSessionResponses(inst.activeSessionId),
+          listSessionBoardItems(inst.activeSessionId),
+          listSessionCanvasBoards(inst.activeSessionId),
+        ]);
         setResponses(respList);
+        setBoardItems(boardList);
+        setCanvasBoards(canvasList);
       } else {
         setResponses([]);
+        setBoardItems([]);
+        setCanvasBoards([]);
       }
+      setDetailsLoadedId(inst.id);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load workshop details.');
     }
@@ -170,6 +203,31 @@ export function MyWorkshopsView({
     }
   };
 
+  const handleConfirmDeleteInstance = async () => {
+    if (!deleteModalState || deletingInstance) return;
+    const target = deleteModalState.instance;
+    setDeletingInstance(true);
+    setError(null);
+    try {
+      await deleteWorkshopInstance(target);
+      setInstances((prev) => prev.filter((i) => i.id !== target.id));
+      if (selectedInstance?.id === target.id) {
+        setSelectedInstance(null);
+        setExercises([]);
+        setResponses([]);
+        setBoardItems([]);
+        setCanvasBoards([]);
+      }
+      setDeleteModalState(null);
+      setNotice(`Permanently deleted workshop instance "${target.title}".`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to delete workshop instance.');
+      setDeleteModalState(null);
+    } finally {
+      setDeletingInstance(false);
+    }
+  };
+
   if (liveSession && selectedInstance) {
     return (
       <LiveHostConsole
@@ -185,7 +243,7 @@ export function MyWorkshopsView({
           const completed = { ...selectedInstance, status: 'completed' as const };
           setSelectedInstance(completed);
           setInstances((prev) => prev.map((i) => (i.id === completed.id ? completed : i)));
-          void openInstance(completed, 'summary');
+          void openInstance(completed, 'summary', true);
         }}
         onInstanceUpdated={(u) => {
           setSelectedInstance(u);
@@ -215,19 +273,36 @@ export function MyWorkshopsView({
             Back to My Workshop Instances
           </button>
 
-          <button
-            type="button"
-            disabled={startingLive}
-            onClick={handleStartPresentation}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-[#0B5FFF] rounded-lg hover:bg-[#094CD1] transition-colors whitespace-nowrap"
-          >
-            <Presentation className="w-4 h-4" />
-            {startingLive
-              ? 'Launching...'
-              : selectedInstance.status === 'live'
-              ? 'Resume Live Presentation'
-              : 'Launch Live QR Presentation'}
-          </button>
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() =>
+                setDeleteModalState({
+                  instance: selectedInstance,
+                  step: 1,
+                  acknowledged: false,
+                })
+              }
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-red-700 bg-white border border-red-200 rounded-lg hover:bg-red-50 transition-colors whitespace-nowrap"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              Delete Instance
+            </button>
+
+            <button
+              type="button"
+              disabled={startingLive}
+              onClick={handleStartPresentation}
+              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-[#0B5FFF] rounded-lg hover:bg-[#094CD1] transition-colors whitespace-nowrap"
+            >
+              <Presentation className="w-4 h-4" />
+              {startingLive
+                ? 'Launching...'
+                : selectedInstance.status === 'live'
+                ? 'Resume Live Presentation'
+                : 'Launch Live QR Presentation'}
+            </button>
+          </div>
         </div>
 
         <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
@@ -261,7 +336,7 @@ export function MyWorkshopsView({
             {(
               [
                 { id: 'prep', label: 'Parameters & Pre-Work' },
-                { id: 'review', label: `Responses & Outcomes (${responses.length})` },
+                { id: 'review', label: `Responses & Outcomes (${responses.length + boardItems.length})` },
                 { id: 'summary', label: 'Summary Slides' },
               ] as const
             ).map((tab) => (
@@ -400,15 +475,15 @@ export function MyWorkshopsView({
                 </div>
 
                 {ex.stages
-                  .filter((st) => st.stageType !== 'facilitator_slide')
+                  .filter((st) => !isNonInteractiveSlideType(st.stageType))
                   .map((st) => {
-                    const stSummary = computeStageSummary(st, responses);
+                    const stSummary = computeStageSummary(st, responses, boardItems);
                     return (
                       <div key={st.id} className="space-y-2.5">
                         <div className="flex items-center justify-between text-xs">
                           <span className="font-semibold text-slate-900">{st.title}</span>
                           <span className="font-mono text-slate-500 tabular-nums">
-                            {stSummary.totalResponses} responses
+                            {stSummary.totalResponses} inputs
                           </span>
                         </div>
                         <LiveResultsViz stage={st} summary={stSummary} />
@@ -417,6 +492,48 @@ export function MyWorkshopsView({
                   })}
               </div>
             ))}
+
+            {canvasBoards.some((cb) => Boolean(cb.snapshotUrl)) && (
+              <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+                <div className="flex items-center justify-between">
+                  <h3 className="font-display text-base font-semibold text-slate-900">
+                    Facilitator Drawing Canvas Captures (
+                    {canvasBoards.filter((cb) => Boolean(cb.snapshotUrl)).length})
+                  </h3>
+                  <span className="text-xs text-slate-500">
+                    Included in Summary Slides &amp; PowerPoint export
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {canvasBoards
+                    .filter((cb) => Boolean(cb.snapshotUrl))
+                    .map((cb) => (
+                      <div
+                        key={cb.id}
+                        className="rounded-xl border border-slate-200 overflow-hidden bg-slate-50"
+                      >
+                        <img
+                          src={cb.snapshotUrl}
+                          alt={cb.stageTitle}
+                          className="w-full aspect-video object-contain bg-white border-b border-slate-200"
+                        />
+                        <div className="px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
+                          <span className="font-medium text-slate-800 truncate">
+                            {cb.stageTitle}
+                          </span>
+                          <a
+                            href={cb.snapshotUrl}
+                            download={`${(cb.stageTitle || 'canvas').replace(/[^a-z0-9]+/gi, '_')}.jpg`}
+                            className="text-[#0B5FFF] font-medium hover:underline shrink-0"
+                          >
+                            Save Image
+                          </a>
+                        </div>
+                      </div>
+                    ))}
+                </div>
+              </div>
+            )}
 
             {selectedInstance.parkingLot.length > 0 && (
               <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-3">
@@ -441,6 +558,11 @@ export function MyWorkshopsView({
             instance={selectedInstance}
             exercises={exercises}
             responses={responses}
+            boardItems={boardItems}
+            canvasBoards={canvasBoards}
+            detailsLoaded={detailsLoadedId === selectedInstance.id}
+            autoGenerateOnReady={autoGenerateSummary}
+            onConsumeAutoGenerate={() => setAutoGenerateSummary(false)}
             onDeckSaved={(slides) => {
               const updated = {
                 ...selectedInstance,
@@ -523,6 +645,11 @@ export function MyWorkshopsView({
         </div>
       </div>
 
+      {notice && (
+        <div className="p-3 rounded-lg border border-emerald-200 bg-emerald-50 text-xs text-emerald-800">
+          {notice}
+        </div>
+      )}
       {error && (
         <div className="p-3 rounded-lg border border-red-200 bg-red-50 text-xs text-red-700">
           {error}
@@ -599,9 +726,137 @@ export function MyWorkshopsView({
                   <Calendar className="w-3.5 h-3.5" />
                   Review
                 </span>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setDeleteModalState({
+                      instance: inst,
+                      step: 1,
+                      acknowledged: false,
+                    });
+                  }}
+                  className="p-1.5 text-slate-400 hover:text-red-600 rounded-lg transition-colors"
+                  aria-label={`Delete ${inst.title}`}
+                  title="Delete workshop instance"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
               </div>
             </div>
           ))}
+        </div>
+      )}
+
+      {/* Double-Confirm Workshop Instance Deletion Modal */}
+      {deleteModalState && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[2px] flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-md overflow-hidden shadow-xl">
+            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-red-700">
+                <AlertTriangle className="w-5 h-5 shrink-0" />
+                <h2 className="font-display text-base font-semibold text-slate-900">
+                  {deleteModalState.step === 1
+                    ? 'Delete Workshop Instance?'
+                    : 'Final Confirmation Required'}
+                </h2>
+              </div>
+              <button
+                type="button"
+                disabled={deletingInstance}
+                onClick={() => setDeleteModalState(null)}
+                className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg"
+                aria-label="Close modal"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-4 text-xs text-slate-600 leading-relaxed">
+              {deleteModalState.step === 1 ? (
+                <>
+                  <p>
+                    You are about to delete{' '}
+                    <strong className="text-slate-900">{deleteModalState.instance.title}</strong>{' '}
+                    for customer{' '}
+                    <strong className="text-slate-900">
+                      {deleteModalState.instance.customerName}
+                    </strong>{' '}
+                    ({deleteModalState.instance.status.toUpperCase()}).
+                  </p>
+                  <p className="p-3 rounded-lg border border-slate-200 bg-slate-50 text-slate-600">
+                    The master template ({deleteModalState.instance.sourceTemplateTitle}) will
+                    remain intact, but this customer instance, any active QR join code, attendee
+                    submissions, collaborative board cards, and drawing canvas sketches will be
+                    removed.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <div className="p-3.5 rounded-lg border border-red-200 bg-red-50 text-red-800 space-y-1">
+                    <p className="font-semibold">This action cannot be undone.</p>
+                    <p>
+                      Workshop instance{' '}
+                      <span className="font-semibold">{deleteModalState.instance.title}</span> and
+                      all associated session records will be permanently deleted.
+                    </p>
+                  </div>
+                  <label className="flex items-start gap-2.5 p-3 rounded-lg border border-slate-200 bg-white cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={deleteModalState.acknowledged}
+                      onChange={(e) =>
+                        setDeleteModalState({
+                          ...deleteModalState,
+                          acknowledged: e.target.checked,
+                        })
+                      }
+                      className="mt-0.5"
+                    />
+                    <span className="text-slate-700 font-medium">
+                      Yes, permanently delete this customer workshop instance and all its session
+                      data.
+                    </span>
+                  </label>
+                </>
+              )}
+            </div>
+
+            <div className="px-6 py-4 border-t border-slate-200 bg-slate-50 flex items-center justify-end gap-3">
+              <button
+                type="button"
+                disabled={deletingInstance}
+                onClick={() => setDeleteModalState(null)}
+                className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              {deleteModalState.step === 1 ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setDeleteModalState({
+                      ...deleteModalState,
+                      step: 2,
+                    })
+                  }
+                  className="px-4 py-2 text-xs font-medium text-white bg-red-600 rounded-lg hover:bg-red-700"
+                >
+                  Continue to Final Confirmation
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={deletingInstance || !deleteModalState.acknowledged}
+                  onClick={handleConfirmDeleteInstance}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-red-600 rounded-lg hover:bg-red-700 disabled:opacity-50"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  {deletingInstance ? 'Deleting...' : 'Delete Permanently'}
+                </button>
+              )}
+            </div>
+          </div>
         </div>
       )}
     </div>

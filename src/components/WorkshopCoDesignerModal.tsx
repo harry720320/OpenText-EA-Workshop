@@ -9,7 +9,14 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import type { ExerciseStage, StageType, TemplateVariable } from '../types/workshop';
+import { Info } from 'lucide-react';
+import { createDefaultStage, STAGE_TYPE_CATALOG, STAGE_TYPE_LABEL } from '../lib/templateUtils';
+import type {
+  AudienceViewMode,
+  ExerciseStage,
+  StageType,
+  TemplateVariable,
+} from '../types/workshop';
 import type { ParsedMarkdownResult } from './MarkdownImportModal';
 
 interface ChatMessage {
@@ -24,19 +31,11 @@ interface WorkshopCoDesignerModalProps {
   onSaveDraft: (draft: ParsedMarkdownResult) => Promise<void>;
 }
 
-const VALID_STAGE_TYPES: StageType[] = [
-  'facilitator_slide',
-  'poll',
-  'rating',
-  'wordcloud',
-  'opentext',
-  'structured_feedback',
-  'consent_vote',
-];
+const VALID_STAGE_TYPES = Object.keys(STAGE_TYPE_LABEL) as StageType[];
 
 const STARTER_IDEAS = [
-  'We have a 90-minute AI Ambition workshop with an insurance CIO and skeptical VP leads — not sure how to structure it.',
-  'Design an engaging 60-minute Content Cloud & Governance discovery session with 10 IT and Compliance stakeholders.',
+  'We have a 90-minute AI Ambition workshop with an insurance CIO and skeptical VP leads — mix briefing slides, a coffee break, live Q&A, and a 2×2 prioritization matrix.',
+  'Design an engaging 60-minute Content Cloud & Governance discovery session with sticky-note whiteboard zones and an action item register.',
   'I want a lively 2-hour workshop to turn a customer’s vague automation goals into an agreed 90-day pilot roadmap.',
 ];
 
@@ -64,7 +63,7 @@ function normalizeDraft(raw: Record<string, unknown> | null | undefined): Parsed
       const stagesRaw = Array.isArray(ex.stages) ? ex.stages : [];
       return {
         order: idx,
-        title: String(ex.title || `Exercise ${idx + 1}`),
+        title: String(ex.title || `Section ${idx + 1}`),
         purpose: String(ex.purpose || ''),
         durationMinutes: Math.max(5, Number(ex.durationMinutes) || 25),
         primaryOutcome: String(ex.primaryOutcome || ''),
@@ -74,17 +73,26 @@ function normalizeDraft(raw: Record<string, unknown> | null | undefined): Parsed
           const st = (stRaw || {}) as Record<string, unknown>;
           const rawType = String(st.stageType || 'opentext') as StageType;
           const stageType = VALID_STAGE_TYPES.includes(rawType) ? rawType : 'opentext';
+          const defaults = createDefaultStage(stageType, String(st.title || `Page ${sIdx + 1}`));
+          const rawAud = (st.audienceView || {}) as Record<string, unknown>;
+          const rawFac = (st.facilitatorView || {}) as Record<string, unknown>;
+          const rawBoard = (st.boardConfig || {}) as Record<string, unknown>;
+          const rawAgenda = (st.agendaConfig || {}) as Record<string, unknown>;
+
           return {
+            ...defaults,
             id: `stg_${Date.now().toString(36)}_${idx}_${sIdx}`,
-            title: String(st.title || `Stage ${sIdx + 1}`),
+            title: String(st.title || defaults.title),
             stageType,
-            durationMinutes: Math.max(1, Number(st.durationMinutes) || 5),
-            prompt: String(st.prompt || ''),
-            description: String(st.description || ''),
+            durationMinutes: Math.max(1, Number(st.durationMinutes) || defaults.durationMinutes),
+            prompt: String(st.prompt || defaults.prompt),
+            description: String(st.description || defaults.description),
             facilitatorNote: String(st.facilitatorNote || ''),
             isAnonymous:
-              stageType === 'consent_vote' ? false : Boolean(st.isAnonymous ?? true),
-            options: Array.isArray(st.options) ? st.options.map(String) : [],
+              stageType === 'consent_vote' || stageType === 'action_register'
+                ? false
+                : Boolean(st.isAnonymous ?? true),
+            options: Array.isArray(st.options) ? st.options.map(String) : defaults.options,
             allowMultiple: Boolean(st.allowMultiple),
             fields: Array.isArray(st.fields)
               ? st.fields.map((fRaw) => {
@@ -95,7 +103,57 @@ function normalizeDraft(raw: Record<string, unknown> | null | undefined): Parsed
                     prompt: String(f.prompt || ''),
                   };
                 })
-              : [],
+              : defaults.fields,
+            facilitatorView: {
+              notes: String(rawFac.notes || st.facilitatorNote || ''),
+              layoutHint: defaults.facilitatorView?.layoutHint || 'activity',
+              bullets: Array.isArray(rawFac.bullets) ? rawFac.bullets.map(String) : defaults.facilitatorView?.bullets || [],
+              privateCue: String(rawFac.privateCue || st.facilitatorNote || ''),
+            },
+            audienceView: {
+              mode: (['interactive', 'mirror_slide', 'hidden_focus', 'custom_message'].includes(
+                String(rawAud.mode || '')
+              )
+                ? rawAud.mode
+                : defaults.audienceView?.mode || 'interactive') as AudienceViewMode,
+              focusTitle: String(rawAud.focusTitle || defaults.audienceView?.focusTitle || ''),
+              focusMessage: String(rawAud.focusMessage || defaults.audienceView?.focusMessage || ''),
+            },
+            ...(defaults.boardConfig || st.boardConfig
+              ? {
+                  boardConfig: {
+                    ...defaults.boardConfig,
+                    ...(Array.isArray(rawBoard.columns) && rawBoard.columns.length
+                      ? { columns: rawBoard.columns.map(String) }
+                      : {}),
+                    ...(rawBoard.xAxisLabel ? { xAxisLabel: String(rawBoard.xAxisLabel) } : {}),
+                    ...(rawBoard.yAxisLabel ? { yAxisLabel: String(rawBoard.yAxisLabel) } : {}),
+                  },
+                }
+              : {}),
+            ...(defaults.agendaConfig || st.agendaConfig
+              ? {
+                  agendaConfig: {
+                    mode: rawAgenda.mode === 'break' ? 'break' : defaults.agendaConfig?.mode || 'agenda',
+                    resumeAtLabel: String(rawAgenda.resumeAtLabel || ''),
+                    items: Array.isArray(rawAgenda.items)
+                      ? rawAgenda.items.map((itRaw) => {
+                          const it = (itRaw || {}) as Record<string, unknown>;
+                          return {
+                            time: String(it.time || 'Slot'),
+                            title: String(it.title || 'Agenda Block'),
+                            durationMinutes: Number(it.durationMinutes) || 10,
+                          };
+                        })
+                      : defaults.agendaConfig?.items || [],
+                  },
+                }
+              : {}),
+            ...(stageType === 'drawing_canvas'
+              ? {
+                  canvasConfig: defaults.canvasConfig,
+                }
+              : {}),
           };
         }),
       };
@@ -120,6 +178,7 @@ export function WorkshopCoDesignerModal({ onClose, onSaveDraft }: WorkshopCoDesi
   const [draft, setDraft] = useState<ParsedMarkdownResult | null>(null);
   const [attractionTips, setAttractionTips] = useState<string[]>([]);
   const [readyToSave, setReadyToSave] = useState(false);
+  const [showGuardrails, setShowGuardrails] = useState(false);
 
   const chatEndRef = useRef<HTMLDivElement | null>(null);
 
@@ -257,6 +316,14 @@ export function WorkshopCoDesignerModal({ onClose, onSaveDraft }: WorkshopCoDesi
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
+              onClick={() => setShowGuardrails((v) => !v)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#0B5FFF] bg-[#0B5FFF]/5 border border-[#0B5FFF]/20 rounded-lg hover:bg-[#0B5FFF]/10 whitespace-nowrap"
+            >
+              <Info className="w-3.5 h-3.5" />
+              {showGuardrails ? 'Hide AI Guardrails' : 'AI Scope & Guardrails'}
+            </button>
+            <button
+              type="button"
               onClick={handleReset}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-600 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 whitespace-nowrap"
             >
@@ -273,6 +340,31 @@ export function WorkshopCoDesignerModal({ onClose, onSaveDraft }: WorkshopCoDesi
             </button>
           </div>
         </div>
+
+        {showGuardrails && (
+          <div className="px-6 py-3.5 bg-slate-50 border-b border-slate-200 text-xs text-slate-700 grid grid-cols-1 md:grid-cols-2 gap-4 shrink-0">
+            <div>
+              <p className="font-semibold text-slate-900 mb-1">
+                Guided Creativity (What AI Can Design Freely)
+              </p>
+              <p className="text-slate-600 leading-relaxed">
+                AI can invent bespoke workshop storylines, icebreakers, provocative prompts,
+                facilitator coaching notes, customer variables (<code className="font-mono">{'{{key}}'}</code>),
+                and decide when attendees focus on the main screen vs. interact on their devices.
+              </p>
+            </div>
+            <div>
+              <p className="font-semibold text-slate-900 mb-1">
+                Strict Runtime Guardrails (14 Runnable Page Types)
+              </p>
+              <p className="text-slate-600 leading-relaxed">
+                Every generated page strictly maps to a supported format ({STAGE_TYPE_CATALOG.map((c) => c.shortLabel).join(', ')}).
+                Requests outside the live portal (e.g., video breakouts or external Jira sync) are
+                adapted cleanly into runnable boards or presenter-focus screens.
+              </p>
+            </div>
+          </div>
+        )}
 
         {/* Split-Pane Studio */}
         <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12">

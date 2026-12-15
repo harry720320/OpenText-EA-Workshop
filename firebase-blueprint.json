@@ -100,6 +100,9 @@
         "exerciseCount": {
           "type": "integer"
         },
+        "styleTheme": {
+          "type": "object"
+        },
         "lastClaimCode": {
           "type": "string",
           "maxLength": 64
@@ -129,7 +132,7 @@
     },
     "TemplateExercise": {
       "title": "TemplateExercise",
-      "description": "Parameterized multi-stage exercise belonging to a workshop template.",
+      "description": "Parameterized multi-stage workshop section or slide group belonging to a workshop template.",
       "type": "object",
       "properties": {
         "templateId": {
@@ -165,6 +168,9 @@
         },
         "stages": {
           "type": "array"
+        },
+        "styleOverride": {
+          "type": "object"
         },
         "createdAt": {
           "type": "string",
@@ -274,6 +280,9 @@
         "summaryDeck": {
           "type": "array"
         },
+        "styleTheme": {
+          "type": "object"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -349,6 +358,9 @@
         },
         "stages": {
           "type": "array"
+        },
+        "styleOverride": {
+          "type": "object"
         },
         "createdAt": {
           "type": "string",
@@ -481,6 +493,13 @@
         "activeStage": {
           "type": "object"
         },
+        "activeAudienceMode": {
+          "type": "string",
+          "enum": ["interactive", "mirror_slide", "hidden_focus", "custom_message"]
+        },
+        "activeTheme": {
+          "type": "object"
+        },
         "workingCanvasLive": {
           "type": "string",
           "maxLength": 5000
@@ -543,7 +562,18 @@
         },
         "stageType": {
           "type": "string",
-          "enum": ["poll", "rating", "wordcloud", "opentext", "structured_feedback", "consent_vote"]
+          "enum": [
+            "poll",
+            "rating",
+            "wordcloud",
+            "opentext",
+            "structured_feedback",
+            "consent_vote",
+            "qa_queue",
+            "whiteboard",
+            "matrix_2x2",
+            "action_register"
+          ]
         },
         "isAnonymous": {
           "type": "boolean"
@@ -599,6 +629,170 @@
         "proposedAmendment",
         "createdAt"
       ]
+    },
+    "BoardItem": {
+      "title": "BoardItem",
+      "description": "Real-time collaborative item for Q&A upvoting, sticky-note whiteboards, 2x2 prioritization matrices, and action registers.",
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "instanceId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "exerciseId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "stageId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["qa_question", "sticky_note", "matrix_card", "action_item"]
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "authorLabel": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "color": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "columnKey": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "x": {
+          "type": "number"
+        },
+        "y": {
+          "type": "number"
+        },
+        "upvotes": {
+          "type": "integer"
+        },
+        "upvoterTokens": {
+          "type": "array"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["open", "pinned", "answered", "agreed", "in_progress", "deferred"]
+        },
+        "ownerName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "dueDate": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "sessionId",
+        "instanceId",
+        "exerciseId",
+        "stageId",
+        "kind",
+        "text",
+        "authorLabel",
+        "color",
+        "columnKey",
+        "x",
+        "y",
+        "upvotes",
+        "upvoterTokens",
+        "status",
+        "ownerName",
+        "dueDate",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CanvasBoardSnapshot": {
+      "title": "CanvasBoardSnapshot",
+      "description": "Host-authored Konva vector drawing and compressed 16:9 image snapshot for a drawing_canvas live session stage.",
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "instanceId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "exerciseId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "stageId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "hostId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "stageTitle": {
+          "type": "string",
+          "maxLength": 180
+        },
+        "backgroundStyle": {
+          "type": "string",
+          "enum": ["blank", "dot_grid", "lined", "quadrant"]
+        },
+        "elementsJson": {
+          "type": "string",
+          "maxLength": 120000
+        },
+        "snapshotUrl": {
+          "type": "string",
+          "maxLength": 60000
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "sessionId",
+        "instanceId",
+        "exerciseId",
+        "stageId",
+        "hostId",
+        "stageTitle",
+        "backgroundStyle",
+        "elementsJson",
+        "snapshotUrl",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -616,7 +810,7 @@
     },
     "/workshopTemplates/{templateId}/exercises/{exerciseId}": {
       "schema": { "$ref": "#/entities/TemplateExercise" },
-      "description": "Multi-stage exercises belonging to a workshop template."
+      "description": "Multi-stage exercises and slide sections belonging to a workshop template."
     },
     "/templateShareCodes/{code}": {
       "schema": { "$ref": "#/entities/TemplateShareCode" },
@@ -641,6 +835,14 @@
     "/liveSessions/{sessionId}/responses/{responseId}": {
       "schema": { "$ref": "#/entities/AttendeeResponse" },
       "description": "Attendee responses submitted during live workshop stages."
+    },
+    "/liveSessions/{sessionId}/boardItems/{itemId}": {
+      "schema": { "$ref": "#/entities/BoardItem" },
+      "description": "Collaborative Q&A items, sticky notes, 2x2 matrix cards, and action items for a live session."
+    },
+    "/liveSessions/{sessionId}/canvasBoards/{stageId}": {
+      "schema": { "$ref": "#/entities/CanvasBoardSnapshot" },
+      "description": "Host-authored freehand drawing canvas state and 16:9 snapshot for live session viewing and PPTX summary."
     }
   }
 }

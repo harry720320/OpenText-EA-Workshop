@@ -100,11 +100,27 @@ export const DIRTY_DOZEN_CASES = [
     operation: 'update',
     expected: 'PERMISSION_DENIED',
   },
+  {
+    id: 'DD-13',
+    name: 'Attendee tampering with boardItem upvotes or text on live session',
+    collection: 'liveSessions/sess_open/boardItems/item_1',
+    operation: 'update',
+    payload: { upvotes: 999, text: 'Tampered' },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 'DD-14',
+    name: 'Non-host attendee attempting to overwrite facilitator canvasBoards snapshot',
+    collection: 'liveSessions/sess_open/canvasBoards/stg_canvas_1',
+    operation: 'create',
+    payload: { stageId: 'stg_canvas_1', elementsJson: '[]', snapshotUrl: '' },
+    expected: 'PERMISSION_DENIED',
+  },
 ];
 
 describe('Firestore Security Spec - Dirty Dozen Contract', () => {
-  it('defines all 12 adversarial payloads', () => {
-    assert.equal(DIRTY_DOZEN_CASES.length, 12);
+  it('defines all 14 adversarial payloads', () => {
+    assert.equal(DIRTY_DOZEN_CASES.length, 14);
     for (const testCase of DIRTY_DOZEN_CASES) {
       assert.equal(testCase.expected, 'PERMISSION_DENIED');
     }

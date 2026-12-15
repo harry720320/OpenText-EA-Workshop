@@ -1,6 +1,15 @@
 import React, { useState } from 'react';
 import { FileText, Loader2, Sparkles, Upload, X } from 'lucide-react';
-import type { ExerciseStage, TemplateExercise, TemplateVariable } from '../types/workshop';
+import { createDefaultStage, STAGE_TYPE_LABEL } from '../lib/templateUtils';
+import type {
+  AudienceViewMode,
+  ExerciseStage,
+  StageType,
+  TemplateExercise,
+  TemplateVariable,
+} from '../types/workshop';
+
+const VALID_STAGE_TYPES = Object.keys(STAGE_TYPE_LABEL) as StageType[];
 
 export interface ParsedMarkdownResult {
   title: string;
@@ -100,21 +109,68 @@ export function MarkdownImportModal({
                 ? ex.outOfScopeItems.map(String)
                 : [],
               workingCanvasTemplate: String(ex.workingCanvasTemplate || ''),
-              stages: Array.isArray(ex.stages)
-                ? (ex.stages as ExerciseStage[]).map((st, sIdx) => ({
-                    id: `stg_${Date.now().toString(36)}_${idx}_${sIdx}`,
-                    title: st.title || `Stage ${sIdx + 1}`,
-                    stageType: st.stageType || 'opentext',
-                    durationMinutes: Number(st.durationMinutes) || 5,
-                    prompt: st.prompt || '',
-                    description: st.description || '',
-                    facilitatorNote: st.facilitatorNote || '',
-                    isAnonymous: Boolean(st.isAnonymous),
-                    options: Array.isArray(st.options) ? st.options : [],
-                    allowMultiple: Boolean(st.allowMultiple),
-                    fields: Array.isArray(st.fields) ? st.fields : [],
-                  }))
-                : [],
+                stages: Array.isArray(ex.stages)
+                  ? (ex.stages as Array<Record<string, unknown>>).map((st, sIdx): ExerciseStage => {
+                      const rawType = String(st.stageType || 'opentext') as StageType;
+                      const stageType = VALID_STAGE_TYPES.includes(rawType) ? rawType : 'opentext';
+                      const defaults = createDefaultStage(
+                        stageType,
+                        String(st.title || `Stage ${sIdx + 1}`)
+                      );
+                      const rawAud = (st.audienceView || {}) as Record<string, unknown>;
+                      const rawFac = (st.facilitatorView || {}) as Record<string, unknown>;
+                      const rawBoard = (st.boardConfig || {}) as Record<string, unknown>;
+
+                      return {
+                        ...defaults,
+                        id: `stg_${Date.now().toString(36)}_${idx}_${sIdx}`,
+                        title: String(st.title || defaults.title),
+                        stageType,
+                        durationMinutes: Math.max(1, Number(st.durationMinutes) || 5),
+                        prompt: String(st.prompt || ''),
+                        description: String(st.description || ''),
+                        facilitatorNote: String(st.facilitatorNote || ''),
+                        isAnonymous:
+                          stageType === 'consent_vote' || stageType === 'action_register'
+                            ? false
+                            : Boolean(st.isAnonymous ?? true),
+                        options: Array.isArray(st.options) ? st.options.map(String) : defaults.options,
+                        allowMultiple: Boolean(st.allowMultiple),
+                        fields: Array.isArray(st.fields)
+                          ? (st.fields as ExerciseStage['fields'])
+                          : defaults.fields,
+                        facilitatorView: {
+                          notes: String(rawFac.notes || st.facilitatorNote || ''),
+                          layoutHint: defaults.facilitatorView?.layoutHint || 'activity',
+                          bullets: Array.isArray(rawFac.bullets)
+                            ? rawFac.bullets.map(String)
+                            : defaults.facilitatorView?.bullets || [],
+                          privateCue: String(rawFac.privateCue || st.facilitatorNote || ''),
+                        },
+                        audienceView: {
+                          mode: (['interactive', 'mirror_slide', 'hidden_focus', 'custom_message'].includes(
+                            String(rawAud.mode || '')
+                          )
+                            ? rawAud.mode
+                            : defaults.audienceView?.mode || 'interactive') as AudienceViewMode,
+                          focusTitle: String(rawAud.focusTitle || defaults.audienceView?.focusTitle || ''),
+                          focusMessage: String(rawAud.focusMessage || defaults.audienceView?.focusMessage || ''),
+                        },
+                        ...(defaults.boardConfig || st.boardConfig
+                          ? {
+                              boardConfig: {
+                                ...defaults.boardConfig,
+                                ...(Array.isArray(rawBoard.columns) && rawBoard.columns.length
+                                  ? { columns: rawBoard.columns.map(String) }
+                                  : {}),
+                                ...(rawBoard.xAxisLabel ? { xAxisLabel: String(rawBoard.xAxisLabel) } : {}),
+                                ...(rawBoard.yAxisLabel ? { yAxisLabel: String(rawBoard.yAxisLabel) } : {}),
+                              },
+                            }
+                          : {}),
+                      };
+                    })
+                  : [],
             }))
           : [],
       };

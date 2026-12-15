@@ -11,10 +11,12 @@ import {
   setDoc,
   updateDoc,
   where,
+  writeBatch,
 } from 'firebase/firestore';
 import { ADMIN_EMAIL, auth, db, handleFirestoreError, OperationType } from './firebase';
 import {
   emptyPublicSummary,
+  ensureAccessibleTheme,
   generateId,
   generateJoinCode,
   generateShareToken,
@@ -24,11 +26,18 @@ import {
 import type {
   ArchitectProfile,
   AttendeeResponse,
+  AudienceViewMode,
+  BoardItem,
+  BoardItemKind,
+  BoardItemStatus,
+  CanvasBackgroundStyle,
+  CanvasBoardSnapshot,
   ExerciseStage,
   InstanceExercise,
   LiveSession,
   ParkingLotItem,
   PublicSummary,
+  StageType,
   SummarySlide,
   TemplateExercise,
   TemplateShareCode,
@@ -36,8 +45,45 @@ import type {
   UserAccount,
   UserRole,
   WorkshopInstance,
+  WorkshopStyleTheme,
   WorkshopTemplate,
 } from '../types/workshop';
+
+const VALID_STAGE_TYPES: StageType[] = [
+  'presentation_slide',
+  'facilitator_slide',
+  'agenda_break',
+  'media_slide',
+  'qa_queue',
+  'whiteboard',
+  'drawing_canvas',
+  'matrix_2x2',
+  'action_register',
+  'poll',
+  'rating',
+  'wordcloud',
+  'opentext',
+  'structured_feedback',
+  'consent_vote',
+];
+
+export function sanitizeStyleTheme(theme?: WorkshopStyleTheme | null): WorkshopStyleTheme | null {
+  if (!theme || typeof theme !== 'object') return null;
+  const clean = ensureAccessibleTheme(theme);
+  return {
+    name: String(clean.name || 'Custom Theme').slice(0, 120),
+    sourceFileName: clean.sourceFileName ? String(clean.sourceFileName).slice(0, 160) : '',
+    primaryColor: String(clean.primaryColor || '#0B5FFF').slice(0, 32),
+    secondaryColor: String(clean.secondaryColor || '#0F172A').slice(0, 32),
+    accentColor: String(clean.accentColor || '#2563EB').slice(0, 32),
+    backgroundColor: String(clean.backgroundColor || '#F8FAFC').slice(0, 32),
+    surfaceColor: String(clean.surfaceColor || '#FFFFFF').slice(0, 32),
+    textColor: String(clean.textColor || '#0F172A').slice(0, 32),
+    mutedTextColor: String(clean.mutedTextColor || '#475569').slice(0, 32),
+    headingFont: String(clean.headingFont || 'Plus Jakarta Sans').slice(0, 80),
+    bodyFont: String(clean.bodyFont || 'DM Sans').slice(0, 80),
+  };
+}
 
 // -----------------------------------------------------------------------------
 // User Accounts & Admin Role Management
@@ -206,7 +252,7 @@ export async function getTemplateExercises(templateId: string): Promise<Template
     const q = query(
       collection(db, 'workshopTemplates', templateId, 'exercises'),
       orderBy('order', 'asc'),
-      limit(30)
+      limit(80)
     );
     const snap = await getDocs(q);
     return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<TemplateExercise, 'id'>) }));
@@ -226,34 +272,102 @@ function sanitizeVariables(vars: TemplateVariable[]): TemplateVariable[] {
   }));
 }
 
-function sanitizeStages(stages: ExerciseStage[]): ExerciseStage[] {
-  return (stages || []).slice(0, 20).map((s, idx) => ({
-    id: (s.id || generateId('stg')).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64),
-    title: (s.title || `Stage ${idx + 1}`).slice(0, 180),
-    stageType: [
-      'facilitator_slide',
-      'poll',
-      'rating',
-      'wordcloud',
-      'opentext',
-      'structured_feedback',
-      'consent_vote',
-    ].includes(s.stageType)
+export function sanitizeStages(stages: ExerciseStage[]): ExerciseStage[] {
+  return (stages || []).slice(0, 60).map((s, idx) => {
+    const stageType: StageType = VALID_STAGE_TYPES.includes(s.stageType)
       ? s.stageType
-      : 'opentext',
-    durationMinutes: Math.max(1, Math.min(240, Number(s.durationMinutes) || 5)),
-    prompt: (s.prompt || '').slice(0, 2000),
-    description: (s.description || '').slice(0, 3000),
-    facilitatorNote: (s.facilitatorNote || '').slice(0, 500),
-    isAnonymous: Boolean(s.isAnonymous),
-    options: (s.options || []).slice(0, 12).map((o) => String(o).slice(0, 200)),
-    allowMultiple: Boolean(s.allowMultiple),
-    fields: (s.fields || []).slice(0, 8).map((f) => ({
-      key: (f.key || 'item').slice(0, 40),
-      label: (f.label || 'Item').slice(0, 80),
-      prompt: (f.prompt || '').slice(0, 300),
-    })),
-  }));
+      : 'opentext';
+
+    const clean: ExerciseStage = {
+      id: (s.id || generateId('stg')).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64),
+      title: (s.title || `Page ${idx + 1}`).slice(0, 180),
+      stageType,
+      durationMinutes: Math.max(1, Math.min(240, Number(s.durationMinutes) || 5)),
+      prompt: (s.prompt || '').slice(0, 2000),
+      description: (s.description || '').slice(0, 3000),
+      facilitatorNote: (s.facilitatorNote || '').slice(0, 500),
+      isAnonymous: stageType === 'consent_vote' || stageType === 'action_register' ? false : Boolean(s.isAnonymous),
+      options: (s.options || []).slice(0, 12).map((o) => String(o).slice(0, 200)),
+      allowMultiple: Boolean(s.allowMultiple),
+      fields: (s.fields || []).slice(0, 8).map((f) => ({
+        key: String(f.key || 'item').slice(0, 40),
+        label: String(f.label || 'Item').slice(0, 80),
+        prompt: String(f.prompt || '').slice(0, 300),
+      })),
+      facilitatorView: {
+        notes: String(s.facilitatorView?.notes || '').slice(0, 3000),
+        layoutHint: s.facilitatorView?.layoutHint || 'activity',
+        bullets: (s.facilitatorView?.bullets || []).slice(0, 12).map((b) => String(b).slice(0, 400)),
+        privateCue: String(s.facilitatorView?.privateCue || '').slice(0, 600),
+      },
+      audienceView: {
+        mode: (['interactive', 'mirror_slide', 'hidden_focus', 'custom_message'].includes(
+          String(s.audienceView?.mode || '')
+        )
+          ? s.audienceView?.mode
+          : stageType === 'presentation_slide' ||
+            stageType === 'facilitator_slide' ||
+            stageType === 'agenda_break' ||
+            stageType === 'media_slide' ||
+            stageType === 'drawing_canvas'
+          ? 'mirror_slide'
+          : 'interactive') as AudienceViewMode,
+        focusTitle: String(s.audienceView?.focusTitle || 'Eyes on the Main Screen').slice(0, 160),
+        focusMessage: String(
+          s.audienceView?.focusMessage ||
+            'Please follow along on the main presentation screen.'
+        ).slice(0, 600),
+      },
+      styleOverride: sanitizeStyleTheme(s.styleOverride),
+    };
+
+    if (s.mediaConfig) {
+      clean.mediaConfig = {
+        kind: ['image', 'diagram_svg', 'video'].includes(s.mediaConfig.kind)
+          ? s.mediaConfig.kind
+          : 'image',
+        url: String(s.mediaConfig.url || '').slice(0, 40000),
+        caption: String(s.mediaConfig.caption || '').slice(0, 500),
+        altText: String(s.mediaConfig.altText || '').slice(0, 200),
+      };
+    }
+
+    if (s.boardConfig) {
+      clean.boardConfig = {
+        columns: (s.boardConfig.columns || []).slice(0, 8).map((c) => String(c).slice(0, 80)),
+        stickyColors: (s.boardConfig.stickyColors || []).slice(0, 8).map((c) => String(c).slice(0, 32)),
+        xAxisLabel: String(s.boardConfig.xAxisLabel || '').slice(0, 100),
+        yAxisLabel: String(s.boardConfig.yAxisLabel || '').slice(0, 100),
+        allowGuestAdd: s.boardConfig.allowGuestAdd !== false,
+        allowGuestUpvote: s.boardConfig.allowGuestUpvote !== false,
+      };
+    }
+
+    if (s.agendaConfig) {
+      clean.agendaConfig = {
+        mode: s.agendaConfig.mode === 'break' ? 'break' : 'agenda',
+        resumeAtLabel: String(s.agendaConfig.resumeAtLabel || '').slice(0, 80),
+        items: (s.agendaConfig.items || []).slice(0, 16).map((it) => ({
+          time: String(it.time || '').slice(0, 32),
+          title: String(it.title || '').slice(0, 160),
+          durationMinutes: Math.max(1, Math.min(240, Number(it.durationMinutes) || 10)),
+        })),
+      };
+    }
+
+    if (s.canvasConfig) {
+      const bg = s.canvasConfig.backgroundStyle;
+      clean.canvasConfig = {
+        backgroundStyle: (['blank', 'dot_grid', 'lined', 'quadrant'].includes(bg)
+          ? bg
+          : 'dot_grid') as CanvasBackgroundStyle,
+        defaultColor: String(s.canvasConfig.defaultColor || '#0F172A').slice(0, 32),
+        defaultStrokeWidth: Math.max(1, Math.min(24, Number(s.canvasConfig.defaultStrokeWidth) || 4)),
+      };
+    }
+
+    return clean;
+  });
 }
 
 export async function createWorkshopTemplate(params: {
@@ -264,13 +378,13 @@ export async function createWorkshopTemplate(params: {
   catalogVisible: boolean;
   variables: TemplateVariable[];
   exercises: Array<Omit<TemplateExercise, 'id' | 'templateId' | 'createdAt' | 'updatedAt'>>;
+  styleTheme?: WorkshopStyleTheme | null;
 }): Promise<string> {
   const templateId = generateId('tpl');
   const templateRef = doc(db, 'workshopTemplates', templateId);
-  const cleanExercises = (params.exercises || []).slice(0, 30);
+  const cleanExercises = (params.exercises || []).slice(0, 80);
 
   try {
-    // Commit parent template first (Master Gate requires parent to exist before exercises)
     await setDoc(templateRef, {
       title: (params.title || 'Untitled Workshop Template').slice(0, 180),
       description: (params.description || '').slice(0, 1200),
@@ -281,6 +395,7 @@ export async function createWorkshopTemplate(params: {
       writeUserIds: [],
       variables: sanitizeVariables(params.variables),
       exerciseCount: cleanExercises.length,
+      styleTheme: sanitizeStyleTheme(params.styleTheme),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -291,13 +406,14 @@ export async function createWorkshopTemplate(params: {
         return setDoc(doc(db, 'workshopTemplates', templateId, 'exercises', exId), {
           templateId,
           order: typeof ex.order === 'number' ? ex.order : idx,
-          title: (ex.title || `Exercise ${idx + 1}`).slice(0, 180),
+          title: (ex.title || `Section ${idx + 1}`).slice(0, 180),
           purpose: (ex.purpose || '').slice(0, 2500),
-          durationMinutes: Math.max(1, Math.min(480, Number(ex.durationMinutes) || 30)),
+          durationMinutes: Math.max(1, Math.min(480, Number(ex.durationMinutes) || 15)),
           primaryOutcome: (ex.primaryOutcome || '').slice(0, 2500),
           outOfScopeItems: (ex.outOfScopeItems || []).slice(0, 20).map((s) => String(s).slice(0, 300)),
           workingCanvasTemplate: (ex.workingCanvasTemplate || '').slice(0, 5000),
           stages: sanitizeStages(ex.stages || []),
+          styleOverride: sanitizeStyleTheme(ex.styleOverride),
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
@@ -316,15 +432,20 @@ export async function updateWorkshopTemplateMeta(params: {
   description: string;
   variables: TemplateVariable[];
   exerciseCount: number;
+  styleTheme?: WorkshopStyleTheme | null;
 }): Promise<void> {
   try {
-    await updateDoc(doc(db, 'workshopTemplates', params.templateId), {
+    const payload: Record<string, unknown> = {
       title: params.title.slice(0, 180),
       description: params.description.slice(0, 1200),
       variables: sanitizeVariables(params.variables),
-      exerciseCount: Math.max(0, Math.min(30, params.exerciseCount)),
+      exerciseCount: Math.max(0, Math.min(80, params.exerciseCount)),
       updatedAt: serverTimestamp(),
-    });
+    };
+    if (params.styleTheme !== undefined) {
+      payload.styleTheme = sanitizeStyleTheme(params.styleTheme);
+    }
+    await updateDoc(doc(db, 'workshopTemplates', params.templateId), payload);
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `workshopTemplates/${params.templateId}`);
   }
@@ -340,14 +461,15 @@ export async function saveTemplateExercise(params: {
   try {
     const existingSnap = params.exerciseId ? await getDoc(exRef) : null;
     const payload = {
-      order: Math.max(0, Math.min(100, Number(params.data.order) || 0)),
-      title: (params.data.title || 'Untitled Exercise').slice(0, 180),
+      order: Math.max(0, Math.min(200, Number(params.data.order) || 0)),
+      title: (params.data.title || 'Untitled Section').slice(0, 180),
       purpose: (params.data.purpose || '').slice(0, 2500),
-      durationMinutes: Math.max(1, Math.min(480, Number(params.data.durationMinutes) || 30)),
+      durationMinutes: Math.max(1, Math.min(480, Number(params.data.durationMinutes) || 15)),
       primaryOutcome: (params.data.primaryOutcome || '').slice(0, 2500),
       outOfScopeItems: (params.data.outOfScopeItems || []).slice(0, 20).map((s) => String(s).slice(0, 300)),
       workingCanvasTemplate: (params.data.workingCanvasTemplate || '').slice(0, 5000),
       stages: sanitizeStages(params.data.stages || []),
+      styleOverride: sanitizeStyleTheme(params.data.styleOverride),
       updatedAt: serverTimestamp(),
     };
 
@@ -363,6 +485,26 @@ export async function saveTemplateExercise(params: {
     return exId;
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `workshopTemplates/${params.templateId}/exercises/${exId}`);
+  }
+}
+
+export async function persistTemplateExercisesOrder(
+  templateId: string,
+  exercises: TemplateExercise[]
+): Promise<void> {
+  try {
+    await Promise.all(
+      exercises.map((ex, idx) =>
+        updateDoc(doc(db, 'workshopTemplates', templateId, 'exercises', ex.id), {
+          order: idx,
+          stages: sanitizeStages(ex.stages || []),
+          styleOverride: sanitizeStyleTheme(ex.styleOverride),
+          updatedAt: serverTimestamp(),
+        })
+      )
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `workshopTemplates/${templateId}/exercises`);
   }
 }
 
@@ -526,7 +668,7 @@ export async function getInstanceExercises(instanceId: string): Promise<Instance
     const q = query(
       collection(db, 'workshopInstances', instanceId, 'exercises'),
       orderBy('order', 'asc'),
-      limit(30)
+      limit(80)
     );
     const snap = await getDocs(q);
     return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<InstanceExercise, 'id'>) }));
@@ -568,18 +710,21 @@ export async function createWorkshopInstanceFromTemplate(params: {
       parkingLot: [],
       activeSessionId: '',
       summaryDeck: [],
+      styleTheme: sanitizeStyleTheme(params.template.styleTheme),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
 
     await Promise.all(
-      params.templateExercises.slice(0, 30).map((ex) => {
+      params.templateExercises.slice(0, 80).map((ex) => {
         const exId = generateId('iex');
         const resolved = resolveTemplateExerciseForInstance(ex, cleanValues, params.template.variables);
         return setDoc(doc(db, 'workshopInstances', instanceId, 'exercises', exId), {
           instanceId,
           hostId: params.hostId,
           ...resolved,
+          stages: sanitizeStages(resolved.stages || []),
+          styleOverride: sanitizeStyleTheme(resolved.styleOverride),
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
@@ -614,7 +759,6 @@ export async function updateInstanceParameters(params: {
       updatedAt: serverTimestamp(),
     });
 
-    // If source template exercises are provided and unlocked, re-resolve placeholders onto instance exercises
     if (params.templateExercises && params.currentExercises) {
       await Promise.all(
         params.currentExercises.map(async (instEx, idx) => {
@@ -630,7 +774,8 @@ export async function updateInstanceParameters(params: {
             primaryOutcome: resolved.primaryOutcome,
             outOfScopeItems: resolved.outOfScopeItems,
             workingCanvasTemplate: resolved.workingCanvasTemplate,
-            stages: resolved.stages,
+            stages: sanitizeStages(resolved.stages || []),
+            styleOverride: sanitizeStyleTheme(resolved.styleOverride),
             updatedAt: serverTimestamp(),
           });
         })
@@ -644,7 +789,7 @@ export async function updateInstanceParameters(params: {
 export async function updateInstanceExercise(params: {
   instanceId: string;
   exerciseId: string;
-  data: Partial<Pick<InstanceExercise, 'title' | 'purpose' | 'durationMinutes' | 'primaryOutcome' | 'outOfScopeItems' | 'workingCanvasTemplate' | 'stages'>>;
+  data: Partial<Pick<InstanceExercise, 'title' | 'purpose' | 'durationMinutes' | 'primaryOutcome' | 'outOfScopeItems' | 'workingCanvasTemplate' | 'stages' | 'styleOverride'>>;
 }): Promise<void> {
   try {
     await updateDoc(doc(db, 'workshopInstances', params.instanceId, 'exercises', params.exerciseId), {
@@ -655,6 +800,7 @@ export async function updateInstanceExercise(params: {
       ...(params.data.outOfScopeItems !== undefined ? { outOfScopeItems: params.data.outOfScopeItems.slice(0, 20) } : {}),
       ...(params.data.workingCanvasTemplate !== undefined ? { workingCanvasTemplate: params.data.workingCanvasTemplate.slice(0, 5000) } : {}),
       ...(params.data.stages !== undefined ? { stages: sanitizeStages(params.data.stages) } : {}),
+      ...(params.data.styleOverride !== undefined ? { styleOverride: sanitizeStyleTheme(params.data.styleOverride) } : {}),
       updatedAt: serverTimestamp(),
     });
   } catch (err) {
@@ -696,14 +842,84 @@ export async function saveInstanceSummaryDeck(
   instanceId: string,
   slides: SummarySlide[]
 ): Promise<void> {
+  const sanitizedSlides = slides.slice(0, 25).map((sl, idx) => ({
+    id: String(sl.id || `slide_${idx + 1}`).slice(0, 64),
+    slideNumber: Number(sl.slideNumber) || idx + 1,
+    layout: sl.layout || 'executive_summary',
+    kicker: String(sl.kicker || '').slice(0, 180),
+    title: String(sl.title || `Slide ${idx + 1}`).slice(0, 200),
+    summary: String(sl.summary || '').slice(0, 800),
+    bullets: Array.isArray(sl.bullets) ? sl.bullets.slice(0, 10).map((b) => String(b).slice(0, 300)) : [],
+    metrics: Array.isArray(sl.metrics)
+      ? sl.metrics.slice(0, 4).map((m) => ({
+          label: String(m.label || '').slice(0, 80),
+          value: String(m.value || '').slice(0, 60),
+          detail: String(m.detail || '').slice(0, 120),
+        }))
+      : [],
+    callout: String(sl.callout || '').slice(0, 400),
+    ...(sl.imageDataUrl
+      ? {
+          imageDataUrl: String(sl.imageDataUrl).slice(0, 58000),
+          imageCaption: String(sl.imageCaption || '').slice(0, 180),
+        }
+      : {}),
+  }));
+
   try {
     await updateDoc(doc(db, 'workshopInstances', instanceId), {
-      summaryDeck: slides.slice(0, 25),
+      summaryDeck: sanitizedSlides,
       status: 'completed',
       updatedAt: serverTimestamp(),
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `workshopInstances/${instanceId}`);
+  }
+}
+
+async function deleteSubcollectionInBatches(parentCol: string, parentId: string, subCol: string): Promise<void> {
+  while (true) {
+    const q = query(collection(db, parentCol, parentId, subCol), limit(400));
+    const snap = await getDocs(q);
+    if (snap.empty) break;
+    const batch = writeBatch(db);
+    snap.docs.forEach((d) => batch.delete(d.ref));
+    await batch.commit();
+    if (snap.size < 400) break;
+  }
+}
+
+export async function deleteWorkshopInstance(instance: WorkshopInstance): Promise<void> {
+  try {
+    // 1. Clean up linked live session, subcollections, and join code first (while liveSession doc still exists for rules)
+    if (instance.activeSessionId) {
+      const sessRef = doc(db, 'liveSessions', instance.activeSessionId);
+      const sessSnap = await getDoc(sessRef);
+      if (sessSnap.exists()) {
+        const sessData = sessSnap.data() as Omit<LiveSession, 'id'>;
+        await Promise.all([
+          deleteSubcollectionInBatches('liveSessions', instance.activeSessionId, 'responses'),
+          deleteSubcollectionInBatches('liveSessions', instance.activeSessionId, 'boardItems'),
+          deleteSubcollectionInBatches('liveSessions', instance.activeSessionId, 'canvasBoards'),
+        ]);
+        if (sessData.joinCode) {
+          const codeRef = doc(db, 'joinCodes', sessData.joinCode);
+          const codeSnap = await getDoc(codeRef);
+          if (codeSnap.exists()) {
+            await deleteDoc(codeRef);
+          }
+        }
+        await deleteDoc(sessRef);
+      }
+    }
+
+    // 2. Delete all instance exercises subcollection docs
+    await deleteSubcollectionInBatches('workshopInstances', instance.id, 'exercises');
+
+    // 3. Delete the workshop instance document itself
+    await deleteDoc(doc(db, 'workshopInstances', instance.id));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `workshopInstances/${instance.id}`);
   }
 }
 
@@ -717,18 +933,25 @@ export async function startOrResumeLiveSession(params: {
 }): Promise<LiveSession> {
   const { instance, exercises } = params;
   const firstExercise = exercises[0];
-  const firstStage: ExerciseStage = firstExercise?.stages?.[0] || {
-    id: 'stage_intro',
-    title: firstExercise?.title || 'Welcome',
-    stageType: 'facilitator_slide',
-    durationMinutes: 5,
-    prompt: firstExercise?.purpose || instance.title,
-    description: firstExercise?.primaryOutcome || '',
-    isAnonymous: true,
-    options: [],
-    allowMultiple: false,
-    fields: [],
-  };
+  const firstStage: ExerciseStage = sanitizeStages([
+    firstExercise?.stages?.[0] || {
+      id: 'stage_intro',
+      title: firstExercise?.title || 'Welcome',
+      stageType: 'presentation_slide',
+      durationMinutes: 5,
+      prompt: firstExercise?.purpose || instance.title,
+      description: firstExercise?.primaryOutcome || '',
+      isAnonymous: true,
+      options: [],
+      allowMultiple: false,
+      fields: [],
+    },
+  ])[0];
+
+  const effectiveTheme = sanitizeStyleTheme(
+    firstStage.styleOverride || firstExercise?.styleOverride || instance.styleTheme
+  );
+  const audienceMode: AudienceViewMode = firstStage.audienceView?.mode || 'interactive';
 
   try {
     if (instance.activeSessionId) {
@@ -745,6 +968,8 @@ export async function startOrResumeLiveSession(params: {
             activeExerciseTitle: firstExercise?.title || data.activeExerciseTitle,
             activeStageId: firstStage.id,
             activeStage: firstStage,
+            activeAudienceMode: audienceMode,
+            activeTheme: effectiveTheme,
             workingCanvasLive: firstExercise?.confirmedCanvasText || firstExercise?.workingCanvasTemplate || '',
             publicSummary: emptyPublicSummary(),
             updatedAt: serverTimestamp(),
@@ -782,6 +1007,8 @@ export async function startOrResumeLiveSession(params: {
       activeExerciseTitle: firstExercise?.title || instance.title,
       activeStageId: firstStage.id,
       activeStage: firstStage,
+      activeAudienceMode: audienceMode,
+      activeTheme: effectiveTheme,
       workingCanvasLive: (firstExercise?.confirmedCanvasText || firstExercise?.workingCanvasTemplate || '').slice(0, 5000),
       publicSummary: emptyPublicSummary(),
       createdAt: serverTimestamp(),
@@ -821,14 +1048,20 @@ export async function updateLiveSessionStage(params: {
   showResultsToAttendees: boolean;
   workingCanvasLive: string;
   publicSummary: PublicSummary;
+  activeAudienceMode?: AudienceViewMode;
+  activeTheme?: WorkshopStyleTheme | null;
 }): Promise<void> {
+  const cleanStage = sanitizeStages([params.activeStage])[0];
   try {
     await updateDoc(doc(db, 'liveSessions', params.sessionId), {
       isActive: true,
       activeExerciseId: params.activeExerciseId,
       activeExerciseTitle: params.activeExerciseTitle.slice(0, 180),
-      activeStageId: params.activeStage.id,
-      activeStage: params.activeStage,
+      activeStageId: cleanStage.id,
+      activeStage: cleanStage,
+      activeAudienceMode:
+        params.activeAudienceMode || cleanStage.audienceView?.mode || 'interactive',
+      activeTheme: sanitizeStyleTheme(params.activeTheme ?? cleanStage.styleOverride),
       acceptingResponses: params.acceptingResponses,
       showResultsToAttendees: params.showResultsToAttendees,
       workingCanvasLive: params.workingCanvasLive.slice(0, 5000),
@@ -845,14 +1078,19 @@ export async function publishLiveCanvasAndSummary(params: {
   workingCanvasLive: string;
   publicSummary: PublicSummary;
   showResultsToAttendees: boolean;
+  activeAudienceMode?: AudienceViewMode;
 }): Promise<void> {
   try {
-    await updateDoc(doc(db, 'liveSessions', params.sessionId), {
+    const payload: Record<string, unknown> = {
       workingCanvasLive: params.workingCanvasLive.slice(0, 5000),
       publicSummary: params.publicSummary,
       showResultsToAttendees: params.showResultsToAttendees,
       updatedAt: serverTimestamp(),
-    });
+    };
+    if (params.activeAudienceMode) {
+      payload.activeAudienceMode = params.activeAudienceMode;
+    }
+    await updateDoc(doc(db, 'liveSessions', params.sessionId), payload);
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `liveSessions/${params.sessionId}`);
   }
@@ -898,6 +1136,160 @@ export async function listSessionResponses(sessionId: string): Promise<AttendeeR
   }
 }
 
+export async function listSessionBoardItems(sessionId: string): Promise<BoardItem[]> {
+  try {
+    const q = query(collection(db, 'liveSessions', sessionId, 'boardItems'), limit(300));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<BoardItem, 'id'>) }));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, `liveSessions/${sessionId}/boardItems`);
+  }
+}
+
+export async function createBoardItem(params: {
+  sessionId: string;
+  instanceId: string;
+  exerciseId: string;
+  stageId: string;
+  kind: BoardItemKind;
+  text: string;
+  authorLabel?: string;
+  color?: string;
+  columnKey?: string;
+  x?: number;
+  y?: number;
+  status?: BoardItemStatus;
+  ownerName?: string;
+  dueDate?: string;
+}): Promise<string> {
+  const itemId = generateId('brd');
+  try {
+    await setDoc(doc(db, 'liveSessions', params.sessionId, 'boardItems', itemId), {
+      sessionId: params.sessionId,
+      instanceId: params.instanceId,
+      exerciseId: params.exerciseId,
+      stageId: params.stageId,
+      kind: params.kind,
+      text: params.text.trim().slice(0, 1000),
+      authorLabel: (params.authorLabel || '').trim().slice(0, 120),
+      color: (params.color || '#FEF08A').slice(0, 32),
+      columnKey: (params.columnKey || 'general').slice(0, 80),
+      x: Math.max(0, Math.min(100, Number(params.x) ?? 50)),
+      y: Math.max(0, Math.min(100, Number(params.y) ?? 50)),
+      upvotes: 0,
+      upvoterTokens: [],
+      status: params.status || 'open',
+      ownerName: (params.ownerName || '').trim().slice(0, 120),
+      dueDate: (params.dueDate || '').trim().slice(0, 40),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return itemId;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `liveSessions/${params.sessionId}/boardItems/${itemId}`);
+  }
+}
+
+export async function upvoteBoardItem(
+  item: BoardItem,
+  voterToken: string
+): Promise<void> {
+  if (item.upvoterTokens.includes(voterToken)) return;
+  try {
+    await updateDoc(doc(db, 'liveSessions', item.sessionId, 'boardItems', item.id), {
+      upvotes: item.upvotes + 1,
+      upvoterTokens: [...item.upvoterTokens, voterToken.slice(0, 80)].slice(0, 250),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `liveSessions/${item.sessionId}/boardItems/${item.id}`);
+  }
+}
+
+export async function updateBoardItemByHost(
+  sessionId: string,
+  itemId: string,
+  patch: Partial<
+    Pick<
+      BoardItem,
+      'text' | 'color' | 'columnKey' | 'x' | 'y' | 'status' | 'ownerName' | 'dueDate'
+    >
+  >
+): Promise<void> {
+  try {
+    const cleanPatch: Record<string, unknown> = {
+      updatedAt: serverTimestamp(),
+    };
+    if (patch.text !== undefined) cleanPatch.text = patch.text.trim().slice(0, 1000);
+    if (patch.color !== undefined) cleanPatch.color = patch.color.slice(0, 32);
+    if (patch.columnKey !== undefined) cleanPatch.columnKey = patch.columnKey.slice(0, 80);
+    if (patch.x !== undefined) cleanPatch.x = Math.max(0, Math.min(100, Number(patch.x)));
+    if (patch.y !== undefined) cleanPatch.y = Math.max(0, Math.min(100, Number(patch.y)));
+    if (patch.status !== undefined) cleanPatch.status = patch.status;
+    if (patch.ownerName !== undefined) cleanPatch.ownerName = patch.ownerName.trim().slice(0, 120);
+    if (patch.dueDate !== undefined) cleanPatch.dueDate = patch.dueDate.trim().slice(0, 40);
+
+    await updateDoc(doc(db, 'liveSessions', sessionId, 'boardItems', itemId), cleanPatch);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `liveSessions/${sessionId}/boardItems/${itemId}`);
+  }
+}
+
+export async function deleteBoardItem(sessionId: string, itemId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'liveSessions', sessionId, 'boardItems', itemId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `liveSessions/${sessionId}/boardItems/${itemId}`);
+  }
+}
+
+export async function listSessionCanvasBoards(sessionId: string): Promise<CanvasBoardSnapshot[]> {
+  try {
+    const q = query(collection(db, 'liveSessions', sessionId, 'canvasBoards'), limit(40));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => ({
+      id: d.id,
+      ...(d.data() as Omit<CanvasBoardSnapshot, 'id'>),
+    }));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, `liveSessions/${sessionId}/canvasBoards`);
+  }
+}
+
+export async function saveCanvasBoardSnapshot(params: {
+  sessionId: string;
+  instanceId: string;
+  exerciseId: string;
+  stageId: string;
+  hostId: string;
+  stageTitle: string;
+  backgroundStyle: CanvasBackgroundStyle;
+  elementsJson: string;
+  snapshotUrl: string;
+}): Promise<void> {
+  const cleanStageId = params.stageId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128) || 'canvas_stage';
+  try {
+    await setDoc(doc(db, 'liveSessions', params.sessionId, 'canvasBoards', cleanStageId), {
+      sessionId: params.sessionId,
+      instanceId: params.instanceId,
+      exerciseId: params.exerciseId,
+      stageId: cleanStageId,
+      hostId: params.hostId,
+      stageTitle: (params.stageTitle || 'Drawing Canvas').slice(0, 180),
+      backgroundStyle: params.backgroundStyle || 'dot_grid',
+      elementsJson: params.elementsJson.slice(0, 118000),
+      snapshotUrl: params.snapshotUrl.slice(0, 58000),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(
+      err,
+      OperationType.WRITE,
+      `liveSessions/${params.sessionId}/canvasBoards/${cleanStageId}`
+    );
+  }
+}
+
 export async function lookupJoinCode(code: string): Promise<{ sessionId: string; isActive: boolean } | null> {
   const cleanCode = code.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
   if (cleanCode.length < 6) return null;
@@ -916,7 +1308,7 @@ export async function submitAttendeeResponse(params: {
   instanceId: string;
   exerciseId: string;
   stageId: string;
-  stageType: Exclude<ExerciseStage['stageType'], 'facilitator_slide'>;
+  stageType: StageType;
   isAnonymous: boolean;
   participantLabel?: string;
   selectedOptions?: string[];

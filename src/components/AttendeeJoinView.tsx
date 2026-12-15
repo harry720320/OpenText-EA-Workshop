@@ -3,6 +3,7 @@ import {
   AlertCircle,
   ArrowLeft,
   CheckCircle2,
+  EyeOff,
   Loader2,
   MinusCircle,
   QrCode,
@@ -10,10 +11,18 @@ import {
   Star,
 } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { doc, onSnapshot } from 'firebase/firestore';
+import { collection, doc, limit, onSnapshot, query } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { lookupJoinCode, submitAttendeeResponse } from '../lib/firestoreService';
-import type { LiveSession } from '../types/workshop';
+import {
+  DEFAULT_WORKSHOP_THEME,
+  ensureAccessibleTheme,
+  generateId,
+  isNonInteractiveSlideType,
+} from '../lib/templateUtils';
+import type { AudienceViewMode, BoardItem, LiveSession } from '../types/workshop';
+import { CollaborativeStagePanel } from './CollaborativeStagePanel';
+import { DrawingCanvasStage } from './DrawingCanvasStage';
 import { LiveResultsViz } from './LiveResultsViz';
 
 interface AttendeeJoinViewProps {
@@ -22,6 +31,27 @@ interface AttendeeJoinViewProps {
 }
 
 const STAGE_BACKDROP_IMG = '/src/assets/images/workshop_stage_backdrop_1796511565661.jpg';
+const COLLABORATIVE_TYPES = new Set(['qa_queue', 'whiteboard', 'matrix_2x2', 'action_register']);
+const PRESENTATION_TYPES = new Set([
+  'presentation_slide',
+  'facilitator_slide',
+  'agenda_break',
+  'media_slide',
+  'drawing_canvas',
+]);
+
+function getOrCreateVoterToken(): string {
+  try {
+    const key = 'ot_ea_voter_token';
+    const existing = localStorage.getItem(key);
+    if (existing) return existing;
+    const created = generateId('v');
+    localStorage.setItem(key, created);
+    return created;
+  } catch {
+    return generateId('v');
+  }
+}
 
 export function AttendeeJoinView({ initialSessionId, onBackToPortal }: AttendeeJoinViewProps) {
   const prefersReducedMotion = useReducedMotion();
@@ -32,6 +62,8 @@ export function AttendeeJoinView({ initialSessionId, onBackToPortal }: AttendeeJ
   const [lookupError, setLookupError] = useState<string | null>(null);
 
   const [session, setSession] = useState<LiveSession | null>(null);
+  const [boardItems, setBoardItems] = useState<BoardItem[]>([]);
+  const [voterToken] = useState<string>(() => getOrCreateVoterToken());
   const [sessionEnded, setSessionEnded] = useState(false);
 
   // Submission states
@@ -73,6 +105,23 @@ export function AttendeeJoinView({ initialSessionId, onBackToPortal }: AttendeeJ
           setSession(null);
           setLookupError(msg || 'Unable to connect to this live workshop session.');
         }
+      }
+    );
+    return unsub;
+  }, [sessionId]);
+
+  useEffect(() => {
+    if (!sessionId) return;
+    const q = query(collection(db, 'liveSessions', sessionId, 'boardItems'), limit(300));
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        setBoardItems(
+          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<BoardItem, 'id'>) }))
+        );
+      },
+      () => {
+        // Ignore read error when session closes
       }
     );
     return unsub;
@@ -315,13 +364,20 @@ export function AttendeeJoinView({ initialSessionId, onBackToPortal }: AttendeeJ
 
   const stage = session.activeStage;
   const hasSubmittedThisStage = Boolean(submittedStages[stageKey]);
+  const activeTheme = ensureAccessibleTheme(
+    stage.styleOverride || session.activeTheme || DEFAULT_WORKSHOP_THEME
+  );
+  const effectiveAudienceMode: AudienceViewMode =
+    session.activeAudienceMode ||
+    stage.audienceView?.mode ||
+    (isNonInteractiveSlideType(stage.stageType) ? 'mirror_slide' : 'interactive');
   const structuredFields =
     stage.fields && stage.fields.length > 0
       ? stage.fields
       : [{ key: 'feedback', label: 'Your Feedback', prompt: 'Share your input for this stage.' }];
 
   return (
-    <div className="min-h-screen bg-[#0B1221] flex flex-col">
+    <div className="min-h-screen bg-[#0B1221] flex flex-col" style={{ fontFamily: activeTheme.bodyFont }}>
       <header className="relative overflow-hidden bg-[#070D1B] border-b border-white/10 px-5 py-4">
         {!backdropError && (
           <img
@@ -370,7 +426,7 @@ export function AttendeeJoinView({ initialSessionId, onBackToPortal }: AttendeeJ
         ) : (
           <AnimatePresence mode="wait">
             <motion.div
-              key={stageKey}
+              key={`${stageKey}_${effectiveAudienceMode}`}
               initial={prefersReducedMotion ? false : { opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
               exit={prefersReducedMotion ? undefined : { opacity: 0, y: -6 }}
@@ -378,57 +434,124 @@ export function AttendeeJoinView({ initialSessionId, onBackToPortal }: AttendeeJ
               className="space-y-5"
             >
               {/* Active Stage Card */}
-              <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4 shadow-xl">
-                <div className="text-xs text-slate-500 flex items-center justify-between gap-2 pb-2 border-b border-slate-100">
-                  <span className="truncate font-medium text-slate-700">
+              <div
+                className="border border-slate-200 rounded-2xl p-6 space-y-4 shadow-xl"
+                style={{ backgroundColor: activeTheme.surfaceColor, color: activeTheme.textColor }}
+              >
+                <div className="text-xs flex items-center justify-between gap-2 pb-2 border-b border-black/10">
+                  <span className="truncate font-medium" style={{ color: activeTheme.mutedTextColor }}>
                     {session.activeExerciseTitle}
                   </span>
-                  <span className="shrink-0 font-medium text-[#0B5FFF]">
-                    {stage.isAnonymous ? 'Anonymous' : 'Identified'}
+                  <span className="shrink-0 font-medium" style={{ color: activeTheme.primaryColor }}>
+                    {effectiveAudienceMode === 'hidden_focus'
+                      ? 'Focus Screen'
+                      : stage.isAnonymous
+                      ? 'Anonymous'
+                      : 'Identified'}
                   </span>
                 </div>
 
-                <h1 className="font-display text-xl font-bold text-slate-900 text-balance leading-snug">
-                  {stage.prompt || stage.title}
-                </h1>
-
-                {stage.description && (
-                  <p className="text-sm text-slate-600 leading-relaxed whitespace-pre-wrap">
-                    {stage.description}
-                  </p>
-                )}
-
-              {stage.stageType === 'facilitator_slide' ? (
-                <div className="p-4 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-600 space-y-2">
-                  <p className="font-semibold text-slate-800">
-                    Presentation Slide Only — No Input Needed Yet
-                  </p>
-                  <p>
-                    The facilitator is currently briefing this slide. Interactive input controls
-                    will appear here automatically as soon as the host advances to the next stage.
-                  </p>
-                  {session.workingCanvasLive && (
-                    <p className="font-mono text-slate-700 whitespace-pre-wrap pt-2 border-t border-slate-200">
-                      {session.workingCanvasLive}
-                    </p>
-                  )}
-                </div>
-              ) : !session.acceptingResponses ? (
-                <div className="p-4 rounded-lg border border-amber-200 bg-amber-50 text-xs text-amber-800">
-                  Responses are currently paused by the facilitator.
-                </div>
-              ) : hasSubmittedThisStage ? (
-                <div className="p-5 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-900 flex items-center gap-3">
-                  <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
-                  <div className="text-xs space-y-0.5">
-                    <p className="font-semibold">Response recorded</p>
-                    <p className="text-emerald-800">
-                      Your screen updates automatically when the facilitator advances stages.
+                {effectiveAudienceMode === 'hidden_focus' ? (
+                  <div className="py-10 text-center space-y-3">
+                    <EyeOff className="w-9 h-9 mx-auto" style={{ color: activeTheme.primaryColor }} />
+                    <h1
+                      className="font-display text-xl font-bold"
+                      style={{ fontFamily: activeTheme.headingFont }}
+                    >
+                      {stage.audienceView?.focusTitle || 'Eyes on the Main Presentation Screen'}
+                    </h1>
+                    <p className="text-sm leading-relaxed" style={{ color: activeTheme.mutedTextColor }}>
+                      {stage.audienceView?.focusMessage ||
+                        'Please follow along with the facilitator on the main screen. Interactive controls will open automatically on the next activity.'}
                     </p>
                   </div>
-                </div>
-              ) : (
-                <form onSubmit={handleSubmitResponse} className="space-y-4 pt-2">
+                ) : effectiveAudienceMode === 'custom_message' ? (
+                  <div className="py-4 space-y-2">
+                    <h1
+                      className="font-display text-xl font-bold"
+                      style={{ fontFamily: activeTheme.headingFont }}
+                    >
+                      {stage.audienceView?.focusTitle || stage.title}
+                    </h1>
+                    <p className="text-sm leading-relaxed whitespace-pre-wrap" style={{ color: activeTheme.mutedTextColor }}>
+                      {stage.audienceView?.focusMessage || stage.prompt}
+                    </p>
+                  </div>
+                ) : (
+                  <>
+                    <h1
+                      className="font-display text-xl font-bold text-balance leading-snug"
+                      style={{ fontFamily: activeTheme.headingFont }}
+                    >
+                      {stage.prompt || stage.title}
+                    </h1>
+
+                    {stage.description && !PRESENTATION_TYPES.has(stage.stageType) && (
+                      <p className="text-sm leading-relaxed whitespace-pre-wrap" style={{ color: activeTheme.mutedTextColor }}>
+                        {stage.description}
+                      </p>
+                    )}
+
+                    {stage.stageType === 'drawing_canvas' ? (
+                      <DrawingCanvasStage
+                        role="attendee"
+                        sessionId={session.id}
+                        instanceId={session.instanceId}
+                        exerciseId={session.activeExerciseId}
+                        hostId={session.hostId}
+                        stage={stage}
+                        theme={activeTheme}
+                      />
+                    ) : PRESENTATION_TYPES.has(stage.stageType) || effectiveAudienceMode === 'mirror_slide' ? (
+                      <div className="space-y-3">
+                        {PRESENTATION_TYPES.has(stage.stageType) ? (
+                          <CollaborativeStagePanel
+                            role="attendee"
+                            sessionId={session.id}
+                            instanceId={session.instanceId}
+                            exerciseId={session.activeExerciseId}
+                            stage={stage}
+                            boardItems={boardItems}
+                            acceptingResponses={session.acceptingResponses}
+                            theme={activeTheme}
+                            voterToken={voterToken}
+                            compact={true}
+                          />
+                        ) : (
+                          <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600">
+                            {stage.description || 'Mirroring presenter view — read only.'}
+                          </div>
+                        )}
+                      </div>
+                    ) : COLLABORATIVE_TYPES.has(stage.stageType) ? (
+                      <CollaborativeStagePanel
+                        role="attendee"
+                        sessionId={session.id}
+                        instanceId={session.instanceId}
+                        exerciseId={session.activeExerciseId}
+                        stage={stage}
+                        boardItems={boardItems}
+                        acceptingResponses={session.acceptingResponses}
+                        theme={activeTheme}
+                        voterToken={voterToken}
+                        compact={true}
+                      />
+                    ) : !session.acceptingResponses ? (
+                      <div className="p-4 rounded-lg border border-amber-200 bg-amber-50 text-xs text-amber-800">
+                        Responses are currently paused by the facilitator.
+                      </div>
+                    ) : hasSubmittedThisStage ? (
+                      <div className="p-5 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-900 flex items-center gap-3">
+                        <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+                        <div className="text-xs space-y-0.5">
+                          <p className="font-semibold">Response recorded</p>
+                          <p className="text-emerald-800">
+                            Your screen updates automatically when the facilitator advances stages.
+                          </p>
+                        </div>
+                      </div>
+                    ) : (
+                      <form onSubmit={handleSubmitResponse} className="space-y-4 pt-2">
                   {submitError && (
                     <div className="p-3 rounded-lg border border-red-200 bg-red-50 text-xs text-red-700">
                       {submitError}
@@ -649,10 +772,14 @@ export function AttendeeJoinView({ initialSessionId, onBackToPortal }: AttendeeJ
                   </button>
                 </form>
               )}
+                  </>
+                )}
             </div>
 
             {/* Live Shared Summary (when host enables Display Summary to Attendees) */}
-            {session.showResultsToAttendees && stage.stageType !== 'facilitator_slide' && (
+            {session.showResultsToAttendees &&
+              effectiveAudienceMode !== 'hidden_focus' &&
+              !PRESENTATION_TYPES.has(stage.stageType) && (
               <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4 shadow-lg">
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-semibold text-slate-900">Live Room Summary</span>

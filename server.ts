@@ -97,15 +97,23 @@ Convert the provided Markdown document into a structured, reusable Workshop Temp
 Key rules:
 1. Identify customizable customer-specific parameters (such as customer name, workshop date, executive sponsor, pre-work hypothesis, pre-work themes, target time horizon) and define them in the "variables" array with clean snake_case keys (e.g., "customer_name", "prework_hypothesis", "executive_sponsor", "time_horizon").
 2. Use {{variable_key}} placeholders inside exercise prompts, descriptions, and workingCanvasTemplate wherever customer-specific text belongs, and put realistic example values from the Markdown in each variable's "defaultValue". Always include at least "customer_name" in variables.
-3. Support rich multi-stage facilitation inside each exercise:
-   - "facilitator_slide": framing, pre-work hypothesis presentation, working canvas builder, stress-test checks, or sponsor confirmation briefing.
+3. Support rich multi-format workshop pages inside each exercise using ONLY these valid stageType values:
+   - "presentation_slide": presentation/framing slide with bullets and speaker notes.
+   - "agenda_break": workshop agenda roadmap or timed coffee break transition.
+   - "media_slide": visual diagram, architecture graphic, or video walkthrough slide.
+   - "qa_queue": moderated live Q&A queue with attendee upvoting.
+   - "whiteboard": interactive color-coded sticky-note whiteboard canvas with zones/columns.
+   - "drawing_canvas": facilitator freehand drawing & sketching canvas (pen, highlighter, shapes, text, eraser) streamed live to attendees.
+   - "matrix_2x2": 2x2 prioritization matrix (Impact vs Effort).
+   - "action_register": agreed action item & decision register (Owner, Due Date, Status).
    - "poll": single or multi-choice vote with concise options.
    - "rating": 1-5 scale assessment.
    - "wordcloud": short-phrase keyword collection.
    - "opentext": free-form qualitative response.
-   - "structured_feedback": multi-field structured input (for example KEEP / CHANGE / REMOVE / MISSING / PRIORITISE). Set "fields" array with key, label, prompt.
-   - "consent_vote": Green / Amber / Red consent voting stage (set isAnonymous = false for identified consent).
-4. Set isAnonymous = true for anonymous executive challenge/brainstorming stages, and isAnonymous = false for identified consent/sign-off stages.
+   - "structured_feedback": multi-field structured input (KEEP / CHANGE / REMOVE / PRIORITISE).
+   - "consent_vote": Green / Amber / Red consent voting stage (set isAnonymous = false).
+   Optionally specify "audienceView" ({ mode: "interactive" | "mirror_slide" | "hidden_focus" | "custom_message", focusTitle, focusMessage }) and "facilitatorView" ({ notes, bullets, privateCue, layoutHint }).
+4. Set isAnonymous = true for anonymous executive challenge/brainstorming stages, and isAnonymous = false for identified consent/action stages.
 5. ${parseMode === 'exercise' ? 'Produce exactly 1 rich exercise in the exercises array covering all stages described in the Markdown.' : 'Produce 1 or more exercises in the exercises array corresponding to the sections/exercises in the Markdown.'}
 6. Ensure every string is concise, practical for live boardroom projection, and faithful to the input Markdown.`;
 
@@ -160,7 +168,7 @@ Key rules:
                         title: { type: Type.STRING },
                         stageType: {
                           type: Type.STRING,
-                          description: 'One of: facilitator_slide, poll, rating, wordcloud, opentext, structured_feedback, consent_vote.',
+                          description: 'One of: presentation_slide, agenda_break, media_slide, qa_queue, whiteboard, drawing_canvas, matrix_2x2, action_register, poll, rating, wordcloud, opentext, structured_feedback, consent_vote.',
                         },
                         durationMinutes: { type: Type.INTEGER },
                         prompt: { type: Type.STRING },
@@ -184,6 +192,30 @@ Key rules:
                               label: { type: Type.STRING },
                               prompt: { type: Type.STRING },
                             },
+                          },
+                        },
+                        audienceView: {
+                          type: Type.OBJECT,
+                          properties: {
+                            mode: { type: Type.STRING, description: 'interactive, mirror_slide, hidden_focus, or custom_message' },
+                            focusTitle: { type: Type.STRING },
+                            focusMessage: { type: Type.STRING },
+                          },
+                        },
+                        facilitatorView: {
+                          type: Type.OBJECT,
+                          properties: {
+                            notes: { type: Type.STRING },
+                            privateCue: { type: Type.STRING },
+                            bullets: { type: Type.ARRAY, items: { type: Type.STRING } },
+                          },
+                        },
+                        boardConfig: {
+                          type: Type.OBJECT,
+                          properties: {
+                            columns: { type: Type.ARRAY, items: { type: Type.STRING } },
+                            xAxisLabel: { type: Type.STRING },
+                            yAxisLabel: { type: Type.STRING },
                           },
                         },
                       },
@@ -221,13 +253,20 @@ Key rules:
  */
 app.post('/api/ai/generate-summary', async (req, res) => {
   try {
-    const { workshopTitle, customerName, variableValues, exercisesSummary, parkingLot } = req.body as {
-      workshopTitle?: string;
-      customerName?: string;
-      variableValues?: Record<string, string>;
-      exercisesSummary?: unknown[];
-      parkingLot?: unknown[];
-    };
+    const { workshopTitle, customerName, variableValues, exercisesSummary, parkingLot, canvasBoards } =
+      req.body as {
+        workshopTitle?: string;
+        customerName?: string;
+        variableValues?: Record<string, string>;
+        exercisesSummary?: unknown[];
+        parkingLot?: unknown[];
+        canvasBoards?: Array<{
+          stageId: string;
+          stageTitle: string;
+          backgroundStyle?: string;
+          hasDrawing?: boolean;
+        }>;
+      };
 
     if (!workshopTitle || !Array.isArray(exercisesSummary)) {
       return res.status(400).json({ error: 'workshopTitle and exercisesSummary are required.' });
@@ -236,14 +275,15 @@ app.post('/api/ai/generate-summary', async (req, res) => {
     const ai = getGeminiClient();
 
     const systemInstruction = `You are a Principal OpenText Enterprise Architect creating an executive closing readout slide deck after a customer workshop.
-Synthesize the REAL collected workshop data into 6 to 8 crisp, boardroom-ready slides.
+Synthesize the REAL collected workshop data into 6 to 9 crisp, boardroom-ready slides.
 Rules:
-1. Ground every metric, vote count, reservation, confirmed statement, and theme strictly in the provided data. Never invent numbers or percentages that are not in the input.
+1. Ground every metric, vote count, reservation, Q&A upvote, sticky-note theme, 2x2 matrix winner, action item owner, confirmed statement, and theme strictly in the provided data. Never invent numbers or percentages that are not in the input.
 2. Include:
    - Slide 1 ("title"): Workshop Title, Customer Name, Executive Sponsor / Engagement framing.
    - Slide 2 ("executive_summary"): Overall alignment status, key takeaways, and participation overview.
-   - Exercise slides ("exercise_findings" / "metrics" / "themes"): Synthesize quantitative polls/ratings/word-cloud themes, structured Keep/Change/Remove/Missing feedback, and confirmed working canvas decisions.
-   - Consent & Governance slide ("decision_register"): Summarize Green/Amber/Red votes, recorded reservations, and sponsor confirmation status if applicable.
+   - Section findings slides ("exercise_findings" / "metrics" / "themes"): Synthesize quantitative polls/ratings/word-cloud themes, structured Keep/Change/Remove feedback, sticky-note whiteboard themes, 2x2 prioritization matrix high-impact winners, and confirmed working canvas decisions.
+   - If "canvasBoards" contains captured facilitator drawings (hasDrawing: true), create a dedicated slide for each drawing referencing its exact "stageId" in "canvasStageId" with concise framing bullets/summary (keep bullets to <= 3 so the embedded 16:9 sketch has room).
+   - Governance & Commitments slide ("decision_register"): Summarize Consent Vote (Green/Amber/Red), top upvoted Q&A questions & answers, and captured Action Register items (Owner + Due Date + Status).
    - Final Slide ("next_steps"): Parking-lot items carried forward to downstream discovery and concrete next steps.
 3. Keep bullets punchy (max 18 words per bullet, max 5 bullets per slide) for clear 16:9 slide legibility.`;
 
@@ -253,6 +293,7 @@ Rules:
         customerName: customerName || 'Customer',
         variableValues: variableValues || {},
         exercisesSummary,
+        canvasBoards: Array.isArray(canvasBoards) ? canvasBoards : [],
         parkingLot: parkingLot || [],
       },
       null,
@@ -300,6 +341,10 @@ Rules:
                     },
                   },
                   callout: { type: Type.STRING },
+                  canvasStageId: {
+                    type: Type.STRING,
+                    description: 'Optional matching stageId from canvasBoards when this slide showcases a captured facilitator drawing.',
+                  },
                 },
               },
             },
@@ -345,27 +390,33 @@ app.post('/api/ai/workshop-chat', async (req, res) => {
     const ai = getGeminiClient();
 
     const systemInstruction = `You are a Principal OpenText Enterprise Architect & Experiential Workshop Designer acting as a live brainstorming partner.
-Your job is to co-design an unforgettable, interactive customer workshop template through conversation — especially when the user starts with only a rough idea.
+Your job is to co-design a realistic, multi-format customer workshop template through conversation — mixing crisp presentation context, breaks/agenda, interactive polls, collaborative boards, and decision governance.
+
+GUIDED CREATIVITY & PLATFORM GUARDRAILS (CRITICAL):
+- Be highly creative with facilitation narrative, hooks, room energy moves, prompts, and audience focus moments — HOWEVER, every single page you design MUST map strictly to one of these 14 runnable workshop page types:
+  1. "presentation_slide" — Keynote / context slide with bullets and private presenter notes.
+  2. "agenda_break" — Workshop timeline agenda or timed coffee break transition.
+  3. "media_slide" — Visual diagram, architecture graphic, or video walkthrough slide.
+  4. "qa_queue" — Moderated live Q&A queue with attendee upvoting.
+  5. "whiteboard" — Interactive color sticky-note whiteboard canvas (define columns in boardConfig.columns).
+  6. "drawing_canvas" — Facilitator freehand drawing & sketching canvas (pen, highlighter, shapes, text, eraser) streamed live to attendees.
+  7. "matrix_2x2" — 2x2 prioritization matrix plotting initiatives on Impact vs Effort.
+  8. "action_register" — Agreed action item & decision register (Owner, Due Date, Status).
+  9. "poll" — Multiple-choice live vote (define concise choices in options).
+  10. "rating" — 1–5 confidence/readiness pulse.
+  11. "wordcloud" — 1–3 word live association cloud.
+  12. "opentext" — Qualitative open text prompt.
+  13. "structured_feedback" — Multi-column challenge grid (KEEP / CHANGE / REMOVE in fields).
+  14. "consent_vote" — Identified Green / Amber / Red decision alignment vote (isAnonymous = false).
+- If the user asks for something outside this runtime (e.g., Zoom breakout video rooms, external Jira sync, CAD file editing, or live code execution), DO NOT invent unsupported stage types or pretend it exists: creatively adapt it to the closest runnable element (e.g., "drawing_canvas", "whiteboard" zones, "qa_queue", or "audienceView.mode = 'hidden_focus'" for verbal table breakouts) and briefly explain that adaptation in assistantMessage.
+- For presentation slides where attendees should look at the host screen rather than their phones, set audienceView.mode = "hidden_focus" (with focusTitle & focusMessage) or "mirror_slide".
 
 HOW TO COLLABORATE:
-1. Act like an insightful co-designer, NOT a passive form filler:
-   - When the idea is rough (first 1-2 turns), acknowledge the core intent, offer 1-2 bold creative suggestions to elevate room energy, and ask 2-3 sharp clarifying questions (e.g., audience seniority & mix, timebox, pre-work tension/skepticism, or the concrete decision/charter needed by the end).
-   - Provide 2-4 crisp "quickReplies" (short user answers or design directions the user can click with one tap, e.g., "90-min C-suite session", "Add a myth-buster icebreaker", "Focus on governance & ROI", "Finalize this blueprint").
-2. MAKE THE WORKSHOP ATTRACTIVE & ENGAGING (not a dry slide deck):
-   - Use a compelling narrative arc:
-     (a) Opening Hook / Icebreaker (e.g., 3-minute live QR Word Cloud or Myth-vs-Reality Poll at Minute 0 so every guest scans in immediately);
-     (b) Productive Tension (e.g., anonymous "What scares or blocks {{customer_name}}?" or Keep/Change/Remove stress-test before identified alignment);
-     (c) Co-Creation Working Canvas (live editable statement with {{variable_key}} placeholders);
-     (d) Identified Consent Vote (Green / Amber with reservation / Red with amendment) to lock commitment.
-   - Vary stage types across exercises so participants never face two passive slides or two text boxes in a row.
-   - Write vivid, specific prompts tailored to the boardroom — avoid generic corporate filler.
-   - On EVERY stage, write a crisp "facilitatorNote" (1-2 sentences) giving the host a practical facilitation move (e.g., how to cold-debrief a surprising poll split or draw out silent skeptics).
-   - Populate "attractionTips" with 2-3 concrete experience/design recommendations tailored to this workshop.
-3. PARAMETERIZED REUSABILITY:
-   - Define clean snake_case "variables" (always including "customer_name" and relevant pre-work inputs like "prework_hypothesis" or "target_timeframe") and reference them with {{variable_key}} inside exercise prompts, descriptions, and workingCanvasTemplate.
-4. EVOLVING DRAFT:
-   - Always return an up-to-date "draft" reflecting everything agreed so far (even from turn 1, sketch a smart initial strawman the user can react to, and refine it in place when they answer or ask for changes).
-   - Set "readyToSave" to true once the workshop has concrete exercises, strong engagement flow, and aligns with the user's stated goals; false while key scope questions are still open (though the user can still inspect the live strawman).`;
+1. When the idea is rough (first 1-2 turns), acknowledge the core intent, propose a compelling multi-format flow (slides + interactive activities + break + whiteboard/2x2 + action register), and ask 2-3 sharp clarifying questions.
+2. Provide 2-4 crisp "quickReplies" chips the architect can click in one tap.
+3. On EVERY page, include a practical "facilitatorView" (notes, bullets, privateCue) and "facilitatorNote", plus appropriate "audienceView.mode".
+4. Define clean snake_case "variables" (always including "customer_name") and reference them with {{variable_key}}.
+5. Always return an up-to-date "draft" reflecting everything agreed so far. Set "readyToSave" = true once the flow is complete and balanced.`;
 
     const conversationTranscript = messages
       .slice(-16)
@@ -374,7 +425,7 @@ HOW TO COLLABORATE:
 
     const draftContext = currentDraft
       ? `\n\nCURRENT WORKSHOP DRAFT JSON:\n${JSON.stringify(currentDraft, null, 2).slice(0, 20000)}`
-      : '\n\nCURRENT WORKSHOP DRAFT JSON: None yet — create an initial strawman based on the architect’s prompt.';
+      : '\n\nCURRENT WORKSHOP DRAFT JSON: None yet — create an initial multi-format strawman (slides + interactive activities) based on the architect’s prompt.';
 
     const response = await ai.models.generateContent({
       model: 'gemini-4-hydrogen',
@@ -388,7 +439,7 @@ HOW TO COLLABORATE:
           properties: {
             assistantMessage: {
               type: Type.STRING,
-              description: 'Conversational brainstorming response with concrete suggestions and 1-3 focused questions if needed.',
+              description: 'Conversational brainstorming response with concrete suggestions, any scope adaptations, and 1-3 focused questions if needed.',
             },
             quickReplies: {
               type: Type.ARRAY,
@@ -445,7 +496,7 @@ HOW TO COLLABORATE:
                             title: { type: Type.STRING },
                             stageType: {
                               type: Type.STRING,
-                              description: 'facilitator_slide, poll, rating, wordcloud, opentext, structured_feedback, or consent_vote',
+                              description: 'Must be one of: presentation_slide, agenda_break, media_slide, qa_queue, whiteboard, drawing_canvas, matrix_2x2, action_register, poll, rating, wordcloud, opentext, structured_feedback, consent_vote',
                             },
                             durationMinutes: { type: Type.INTEGER },
                             prompt: { type: Type.STRING },
@@ -465,6 +516,48 @@ HOW TO COLLABORATE:
                                   key: { type: Type.STRING },
                                   label: { type: Type.STRING },
                                   prompt: { type: Type.STRING },
+                                },
+                              },
+                            },
+                            audienceView: {
+                              type: Type.OBJECT,
+                              properties: {
+                                mode: { type: Type.STRING, description: 'interactive, mirror_slide, hidden_focus, or custom_message' },
+                                focusTitle: { type: Type.STRING },
+                                focusMessage: { type: Type.STRING },
+                              },
+                            },
+                            facilitatorView: {
+                              type: Type.OBJECT,
+                              properties: {
+                                notes: { type: Type.STRING },
+                                privateCue: { type: Type.STRING },
+                                bullets: { type: Type.ARRAY, items: { type: Type.STRING } },
+                              },
+                            },
+                            boardConfig: {
+                              type: Type.OBJECT,
+                              properties: {
+                                columns: { type: Type.ARRAY, items: { type: Type.STRING } },
+                                xAxisLabel: { type: Type.STRING },
+                                yAxisLabel: { type: Type.STRING },
+                              },
+                            },
+                            agendaConfig: {
+                              type: Type.OBJECT,
+                              properties: {
+                                mode: { type: Type.STRING, description: 'agenda or break' },
+                                resumeAtLabel: { type: Type.STRING },
+                                items: {
+                                  type: Type.ARRAY,
+                                  items: {
+                                    type: Type.OBJECT,
+                                    properties: {
+                                      time: { type: Type.STRING },
+                                      title: { type: Type.STRING },
+                                      durationMinutes: { type: Type.INTEGER },
+                                    },
+                                  },
                                 },
                               },
                             },
