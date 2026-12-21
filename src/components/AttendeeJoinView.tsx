@@ -240,14 +240,21 @@ export function AttendeeJoinView({ initialSessionId, onBackToPortal }: AttendeeJ
         textValue,
         structuredValues,
         consentVote,
-        reservationOrObjection,
-        proposedAmendment,
+        reservationOrObjection: consentVote === 'green' ? '' : reservationOrObjection,
+        proposedAmendment: consentVote === 'red' ? proposedAmendment : '',
       });
       setSubmittedStages((prev) => ({ ...prev, [stageKey]: true }));
     } catch (err) {
-      setSubmitError(
-        err instanceof Error ? err.message : 'Submission failed. The host may have moved stages.'
-      );
+      let friendly = 'Submission failed. The host may have moved stages or paused responses.';
+      if (err instanceof Error && err.message) {
+        try {
+          const parsed = JSON.parse(err.message);
+          friendly = parsed?.error || err.message;
+        } catch {
+          friendly = err.message;
+        }
+      }
+      setSubmitError(friendly);
     } finally {
       setSubmitting(false);
     }

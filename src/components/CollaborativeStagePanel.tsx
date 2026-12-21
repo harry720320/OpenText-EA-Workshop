@@ -1,5 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertCircle,
   CheckCircle2,
   Clock,
   ExternalLink,
@@ -36,6 +37,7 @@ interface CollaborativeStagePanelProps {
   theme?: WorkshopStyleTheme | null;
   voterToken?: string;
   compact?: boolean;
+  displayOnly?: boolean;
 }
 
 const STICKY_COLORS = ['#FEF08A', '#BFDBFE', '#BBF7D0', '#FED7AA'];
@@ -51,6 +53,7 @@ export function CollaborativeStagePanel({
   theme,
   voterToken = 'host_device',
   compact = false,
+  displayOnly = false,
 }: CollaborativeStagePanelProps) {
   const activeTheme = useMemo(
     () => ensureAccessibleTheme(stage.styleOverride || theme || DEFAULT_WORKSHOP_THEME),
@@ -62,19 +65,77 @@ export function CollaborativeStagePanel({
     [boardItems, stage.id]
   );
 
+  const defaultColumns = useMemo(
+    () =>
+      stage.boardConfig?.columns && stage.boardConfig.columns.length > 0
+        ? stage.boardConfig.columns
+        : ['Opportunities', 'Friction & Risks', 'Quick Wins'],
+    [stage.boardConfig?.columns]
+  );
+  const stickyPalette = useMemo(
+    () =>
+      stage.boardConfig?.stickyColors && stage.boardConfig.stickyColors.length > 0
+        ? stage.boardConfig.stickyColors
+        : STICKY_COLORS,
+    [stage.boardConfig?.stickyColors]
+  );
+
   const [textInput, setTextInput] = useState('');
   const [authorInput, setAuthorInput] = useState('');
-  const [columnInput, setColumnInput] = useState(
-    stage.boardConfig?.columns?.[0] || 'Opportunities'
-  );
-  const [colorInput, setColorInput] = useState(STICKY_COLORS[0]);
+  const [columnInput, setColumnInput] = useState(defaultColumns[0]);
+  const [colorInput, setColorInput] = useState(stickyPalette[0]);
   const [impactScore, setImpactScore] = useState(8);
   const [effortScore, setEffortScore] = useState(3);
   const [ownerInput, setOwnerInput] = useState('');
   const [dueInput, setDueInput] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
 
-  const canPost = role === 'host' || (acceptingResponses && stage.boardConfig?.allowGuestAdd !== false);
+  useEffect(() => {
+    setTextInput('');
+    setAuthorInput('');
+    setColumnInput(defaultColumns[0]);
+    setColorInput(stickyPalette[0]);
+    setImpactScore(8);
+    setEffortScore(3);
+    setOwnerInput('');
+    setDueInput('');
+    setActionError(null);
+  }, [stage.id, defaultColumns, stickyPalette]);
+
+  const formatActionError = (err: unknown, fallback: string): string => {
+    if (err instanceof Error && err.message) {
+      try {
+        const parsed = JSON.parse(err.message);
+        if (parsed?.error) return String(parsed.error);
+      } catch {
+        return err.message;
+      }
+      return err.message;
+    }
+    return fallback;
+  };
+
+  const runBoardAction = async (fn: () => Promise<unknown>, fallback: string) => {
+    setActionError(null);
+    try {
+      await fn();
+    } catch (err) {
+      setActionError(formatActionError(err, fallback));
+    }
+  };
+
+  const errorBanner = actionError ? (
+    <div className="p-3 rounded-lg border border-red-200 bg-red-50 text-xs text-red-700 flex items-center gap-2">
+      <AlertCircle className="w-4 h-4 shrink-0" />
+      <span>{actionError}</span>
+    </div>
+  ) : null;
+
+  const showHostControls = role === 'host' && !displayOnly;
+  const canPost =
+    !displayOnly &&
+    (role === 'host' || (acceptingResponses && stage.boardConfig?.allowGuestAdd !== false));
 
   // -------------------------------------------------------------------------
   // 1. Presentation Slide (or Legacy Facilitator Slide)
@@ -121,7 +182,7 @@ export function CollaborativeStagePanel({
           </p>
         )}
 
-        {role === 'host' && stage.facilitatorView?.notes && (
+        {showHostControls && stage.facilitatorView?.notes && (
           <div className="mt-4 pt-3 border-t border-black/10 text-xs space-y-1">
             <p className="font-semibold" style={{ color: activeTheme.primaryColor }}>
               Private Presenter Notes (Hidden from Attendees)
@@ -247,6 +308,7 @@ export function CollaborativeStagePanel({
       e.preventDefault();
       if (!textInput.trim() || submitting) return;
       setSubmitting(true);
+      setActionError(null);
       try {
         await createBoardItem({
           sessionId,
@@ -259,6 +321,8 @@ export function CollaborativeStagePanel({
           status: 'open',
         });
         setTextInput('');
+      } catch (err) {
+        setActionError(formatActionError(err, 'Unable to submit question. Please try again.'));
       } finally {
         setSubmitting(false);
       }
@@ -266,6 +330,7 @@ export function CollaborativeStagePanel({
 
     return (
       <div className="space-y-4">
+        {errorBanner}
         {canPost && (
           <form onSubmit={handleSubmitQuestion} className="space-y-2">
             <div className="flex flex-col sm:flex-row gap-2">
@@ -300,10 +365,12 @@ export function CollaborativeStagePanel({
 
         {sorted.length === 0 ? (
           <div className="p-8 rounded-xl border border-dashed border-slate-200 bg-slate-50 text-center text-xs text-slate-500">
-            No questions submitted yet. Ask the first question above!
+            {displayOnly
+              ? 'Waiting for live questions from participants...'
+              : 'No questions submitted yet. Ask the first question above!'}
           </div>
         ) : (
-          <div className="space-y-2.5 max-h-[380px] overflow-y-auto pr-1">
+          <div className={`space-y-2.5 ${displayOnly ? 'max-h-[54vh]' : 'max-h-[380px]'} overflow-y-auto pr-1`}>
             {sorted.map((q) => {
               const hasUpvoted = (q.upvoterTokens || []).includes(voterToken);
               return (
@@ -335,28 +402,44 @@ export function CollaborativeStagePanel({
                   </div>
 
                   <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      disabled={hasUpvoted || (role === 'attendee' && !acceptingResponses)}
-                      onClick={() => void upvoteBoardItem(q, voterToken)}
-                      className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-semibold tabular-nums transition-colors ${
-                        hasUpvoted
-                          ? 'border-[#0B5FFF] bg-[#0B5FFF] text-white'
-                          : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-[#0B5FFF]'
-                      }`}
-                    >
-                      <ThumbsUp className="w-3.5 h-3.5" />
-                      {q.upvotes}
-                    </button>
+                    {displayOnly ? (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-mono font-semibold tabular-nums text-slate-700">
+                        <ThumbsUp className="w-3.5 h-3.5 text-slate-400" />
+                        {q.upvotes}
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={hasUpvoted || (role === 'attendee' && !acceptingResponses)}
+                        onClick={() =>
+                          void runBoardAction(
+                            () => upvoteBoardItem(q, voterToken),
+                            'Unable to record upvote.'
+                          )
+                        }
+                        className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-semibold tabular-nums transition-colors ${
+                          hasUpvoted
+                            ? 'border-[#0B5FFF] bg-[#0B5FFF] text-white'
+                            : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-[#0B5FFF]'
+                        }`}
+                      >
+                        <ThumbsUp className="w-3.5 h-3.5" />
+                        {q.upvotes}
+                      </button>
+                    )}
 
-                    {role === 'host' && (
+                    {showHostControls && (
                       <>
                         <button
                           type="button"
                           onClick={() =>
-                            void updateBoardItemByHost(sessionId, q.id, {
-                              status: q.status === 'pinned' ? 'open' : 'pinned',
-                            })
+                            void runBoardAction(
+                              () =>
+                                updateBoardItemByHost(sessionId, q.id, {
+                                  status: q.status === 'pinned' ? 'open' : 'pinned',
+                                }),
+                              'Unable to update question status.'
+                            )
                           }
                           className="p-1.5 text-slate-400 hover:text-[#0B5FFF]"
                           title="Pin to top"
@@ -366,9 +449,13 @@ export function CollaborativeStagePanel({
                         <button
                           type="button"
                           onClick={() =>
-                            void updateBoardItemByHost(sessionId, q.id, {
-                              status: q.status === 'answered' ? 'open' : 'answered',
-                            })
+                            void runBoardAction(
+                              () =>
+                                updateBoardItemByHost(sessionId, q.id, {
+                                  status: q.status === 'answered' ? 'open' : 'answered',
+                                }),
+                              'Unable to update question status.'
+                            )
                           }
                           className="p-1.5 text-slate-400 hover:text-emerald-600"
                           title="Mark answered"
@@ -377,7 +464,12 @@ export function CollaborativeStagePanel({
                         </button>
                         <button
                           type="button"
-                          onClick={() => void deleteBoardItem(sessionId, q.id)}
+                          onClick={() =>
+                            void runBoardAction(
+                              () => deleteBoardItem(sessionId, q.id),
+                              'Unable to delete question.'
+                            )
+                          }
                           className="p-1.5 text-slate-400 hover:text-red-600"
                           title="Remove question"
                         >
@@ -399,15 +491,13 @@ export function CollaborativeStagePanel({
   // 5. Interactive Sticky-Note Whiteboard Canvas
   // -------------------------------------------------------------------------
   if (stage.stageType === 'whiteboard') {
-    const columns =
-      stage.boardConfig?.columns && stage.boardConfig.columns.length > 0
-        ? stage.boardConfig.columns
-        : ['Opportunities', 'Friction & Risks', 'Quick Wins'];
+    const columns = defaultColumns;
 
     const handleAddSticky = async (e: React.FormEvent) => {
       e.preventDefault();
       if (!textInput.trim() || submitting) return;
       setSubmitting(true);
+      setActionError(null);
       try {
         await createBoardItem({
           sessionId,
@@ -418,9 +508,11 @@ export function CollaborativeStagePanel({
           text: textInput,
           authorLabel: stage.isAnonymous ? '' : authorInput,
           color: colorInput,
-          columnKey: columnInput || columns[0],
+          columnKey: columns.includes(columnInput) ? columnInput : columns[0],
         });
         setTextInput('');
+      } catch (err) {
+        setActionError(formatActionError(err, 'Unable to post sticky note. Please try again.'));
       } finally {
         setSubmitting(false);
       }
@@ -428,11 +520,12 @@ export function CollaborativeStagePanel({
 
     return (
       <div className="space-y-4">
+        {errorBanner}
         {canPost && (
           <form onSubmit={handleAddSticky} className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2.5">
             <div className="flex flex-wrap items-center gap-2">
               <select
-                value={columnInput}
+                value={columns.includes(columnInput) ? columnInput : columns[0]}
                 onChange={(e) => setColumnInput(e.target.value)}
                 className="px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg font-medium"
               >
@@ -443,7 +536,7 @@ export function CollaborativeStagePanel({
                 ))}
               </select>
               <div className="flex items-center gap-1.5">
-                {STICKY_COLORS.map((hex) => (
+                {stickyPalette.map((hex) => (
                   <button
                     key={hex}
                     type="button"
@@ -479,8 +572,10 @@ export function CollaborativeStagePanel({
         )}
 
         <div className={`grid grid-cols-1 ${compact ? '' : 'md:grid-cols-3'} gap-3`}>
-          {columns.map((col) => {
-            const colNotes = stageItems.filter((n) => n.columnKey === col);
+          {columns.map((col, colIdx) => {
+            const colNotes = stageItems.filter(
+              (n) => n.columnKey === col || (colIdx === 0 && !columns.includes(n.columnKey))
+            );
             return (
               <div
                 key={col}
@@ -504,18 +599,37 @@ export function CollaborativeStagePanel({
                       <div className="flex items-center justify-between gap-2 text-[10px] text-slate-600">
                         <span>{note.authorLabel || 'Note'}</span>
                         <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            disabled={(note.upvoterTokens || []).includes(voterToken)}
-                            onClick={() => void upvoteBoardItem(note, voterToken)}
-                            className="inline-flex items-center gap-0.5 font-mono font-semibold hover:text-slate-900"
-                          >
-                            <ThumbsUp className="w-3 h-3" /> {note.upvotes}
-                          </button>
-                          {role === 'host' && (
+                          {displayOnly ? (
+                            <span className="inline-flex items-center gap-0.5 font-mono font-semibold tabular-nums text-slate-700">
+                              <ThumbsUp className="w-3 h-3" /> {note.upvotes}
+                            </span>
+                          ) : (
                             <button
                               type="button"
-                              onClick={() => void deleteBoardItem(sessionId, note.id)}
+                              disabled={
+                                (note.upvoterTokens || []).includes(voterToken) ||
+                                (role === 'attendee' && !acceptingResponses)
+                              }
+                              onClick={() =>
+                                void runBoardAction(
+                                  () => upvoteBoardItem(note, voterToken),
+                                  'Unable to record upvote.'
+                                )
+                              }
+                              className="inline-flex items-center gap-0.5 font-mono font-semibold hover:text-slate-900 disabled:opacity-50"
+                            >
+                              <ThumbsUp className="w-3 h-3" /> {note.upvotes}
+                            </button>
+                          )}
+                          {showHostControls && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void runBoardAction(
+                                  () => deleteBoardItem(sessionId, note.id),
+                                  'Unable to delete note.'
+                                )
+                              }
                               className="text-slate-600 hover:text-red-700"
                               aria-label="Delete note"
                             >
@@ -543,6 +657,7 @@ export function CollaborativeStagePanel({
       e.preventDefault();
       if (!textInput.trim() || submitting) return;
       setSubmitting(true);
+      setActionError(null);
       try {
         await createBoardItem({
           sessionId,
@@ -556,6 +671,8 @@ export function CollaborativeStagePanel({
           y: impactScore * 10,
         });
         setTextInput('');
+      } catch (err) {
+        setActionError(formatActionError(err, 'Unable to plot matrix card. Please try again.'));
       } finally {
         setSubmitting(false);
       }
@@ -563,6 +680,7 @@ export function CollaborativeStagePanel({
 
     return (
       <div className="space-y-4">
+        {errorBanner}
         {canPost && (
           <form onSubmit={handleAddCard} className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 space-y-3">
             <div className="flex gap-2">
@@ -635,8 +753,10 @@ export function CollaborativeStagePanel({
           </div>
 
           {stageItems.map((card) => {
-            const leftPct = Math.max(8, Math.min(88, card.x || 50));
-            const topPct = Math.max(12, Math.min(88, 100 - (card.y || 50)));
+            const rawX = Number.isFinite(card.x) ? card.x : 50;
+            const rawY = Number.isFinite(card.y) ? card.y : 50;
+            const leftPct = Math.max(8, Math.min(88, rawX));
+            const topPct = Math.max(12, Math.min(88, 100 - rawY));
             return (
               <div
                 key={card.id}
@@ -644,10 +764,15 @@ export function CollaborativeStagePanel({
                 className="absolute -translate-x-1/2 -translate-y-1/2 max-w-[170px] bg-white border border-slate-300 shadow-sm rounded-lg px-2.5 py-1.5 text-[11px] font-medium text-slate-900 flex items-center gap-1.5"
               >
                 <span className="truncate">{card.text}</span>
-                {role === 'host' && (
+                {showHostControls && (
                   <button
                     type="button"
-                    onClick={() => void deleteBoardItem(sessionId, card.id)}
+                    onClick={() =>
+                      void runBoardAction(
+                        () => deleteBoardItem(sessionId, card.id),
+                        'Unable to delete matrix card.'
+                      )
+                    }
                     className="text-slate-400 hover:text-red-600 shrink-0"
                   >
                     <Trash2 className="w-3 h-3" />
@@ -674,6 +799,7 @@ export function CollaborativeStagePanel({
       e.preventDefault();
       if (!textInput.trim() || submitting) return;
       setSubmitting(true);
+      setActionError(null);
       try {
         await createBoardItem({
           sessionId,
@@ -689,6 +815,8 @@ export function CollaborativeStagePanel({
         setTextInput('');
         setOwnerInput('');
         setDueInput('');
+      } catch (err) {
+        setActionError(formatActionError(err, 'Unable to save action item. Please try again.'));
       } finally {
         setSubmitting(false);
       }
@@ -696,6 +824,7 @@ export function CollaborativeStagePanel({
 
     return (
       <div className="space-y-4">
+        {errorBanner}
         {canPost && (
           <form onSubmit={handleAddAction} className="grid grid-cols-1 sm:grid-cols-12 gap-2">
             <input
@@ -733,7 +862,9 @@ export function CollaborativeStagePanel({
         <div className="border border-slate-200 rounded-xl overflow-hidden bg-white">
           {stageItems.length === 0 ? (
             <div className="p-8 text-center text-xs text-slate-500">
-              No action items logged yet. Capture owners and target dates above.
+              {displayOnly
+                ? 'No action items logged yet.'
+                : 'No action items logged yet. Capture owners and target dates above.'}
             </div>
           ) : (
             <div className="divide-y divide-slate-100">
@@ -750,14 +881,18 @@ export function CollaborativeStagePanel({
                     </p>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
-                    {role === 'host' ? (
+                    {showHostControls ? (
                       <>
                         <select
                           value={item.status}
                           onChange={(e) =>
-                            void updateBoardItemByHost(sessionId, item.id, {
-                              status: e.target.value as BoardItemStatus,
-                            })
+                            void runBoardAction(
+                              () =>
+                                updateBoardItemByHost(sessionId, item.id, {
+                                  status: e.target.value as BoardItemStatus,
+                                }),
+                              'Unable to update action status.'
+                            )
                           }
                           className="px-2 py-1 text-[11px] bg-slate-50 border border-slate-200 rounded"
                         >
@@ -768,7 +903,12 @@ export function CollaborativeStagePanel({
                         </select>
                         <button
                           type="button"
-                          onClick={() => void deleteBoardItem(sessionId, item.id)}
+                          onClick={() =>
+                            void runBoardAction(
+                              () => deleteBoardItem(sessionId, item.id),
+                              'Unable to delete action item.'
+                            )
+                          }
                           className="p-1 text-slate-400 hover:text-red-600"
                         >
                           <Trash2 className="w-3.5 h-3.5" />

@@ -13,6 +13,7 @@ import { AuthGate } from './components/AuthGate';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LaunchInstanceModal } from './components/LaunchInstanceModal';
 import { MyWorkshopsView } from './components/MyWorkshopsView';
+import { PresenterView } from './components/PresenterView';
 import { TemplateStudioView } from './components/TemplateStudioView';
 import type { TemplateExercise, WorkshopTemplate } from './types/workshop';
 
@@ -24,15 +25,20 @@ function PortalShell() {
   const initialRoute = useMemo(() => {
     const params = new URLSearchParams(window.location.search);
     const sessionParam = params.get('session');
+    const presentParam = params.get('present');
     const joinParam = params.get('join');
     const isJoinPath = window.location.pathname === '/join';
     return {
       sessionParam,
-      isAttendeeMode: Boolean(sessionParam || joinParam || isJoinPath),
+      presentParam,
+      isAttendeeMode: Boolean(!presentParam && (sessionParam || joinParam || isJoinPath)),
     };
   }, []);
 
   const [attendeeMode, setAttendeeMode] = useState(initialRoute.isAttendeeMode);
+  const [presenterSessionId, setPresenterSessionId] = useState<string | null>(
+    initialRoute.presentParam
+  );
   const [activeTab, setActiveTab] = useState<PortalTab>('workshops');
   const [launchingTemplate, setLaunchingTemplate] = useState<{
     template: WorkshopTemplate;
@@ -62,6 +68,18 @@ function PortalShell() {
 
   if (!userAccount) {
     return <AuthGate onOpenJoinPage={() => setAttendeeMode(true)} />;
+  }
+
+  if (presenterSessionId) {
+    return (
+      <PresenterView
+        sessionId={presenterSessionId}
+        onBackToPortal={() => {
+          window.history.replaceState({}, '', '/');
+          setPresenterSessionId(null);
+        }}
+      />
+    );
   }
 
   const isAdmin = userAccount.role === 'admin';

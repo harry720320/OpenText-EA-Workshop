@@ -511,21 +511,31 @@ export function DrawingCanvasStage({
 
     return () => {
       unsub();
-    };
-  }, [sessionId, cleanStageId, role, stage.canvasConfig?.backgroundStyle]);
-
-  // Flush pending canvas edits cleanly on unmount or stage change
-  useEffect(() => {
-    return () => {
       if (syncTimerRef.current) {
         clearTimeout(syncTimerRef.current);
         syncTimerRef.current = null;
       }
       if (role === 'host' && dirtyRef.current) {
-        void persistBoardNow();
+        dirtyRef.current = false;
+        const elementsToSave = JSON.stringify(elementsRef.current);
+        const snapshotToSave =
+          elementsRef.current.length === 0 ? '' : lastSnapshotRef.current;
+        void saveCanvasBoardSnapshot({
+          sessionId,
+          instanceId,
+          exerciseId,
+          stageId: cleanStageId,
+          hostId,
+          stageTitle: stage.title || stage.prompt || 'Drawing Canvas',
+          backgroundStyle: bgRef.current,
+          elementsJson: elementsToSave,
+          snapshotUrl: snapshotToSave,
+        }).catch(() => {
+          // Best-effort flush during stage transition
+        });
       }
     };
-  }, [role, persistBoardNow]);
+  }, [sessionId, cleanStageId, role, instanceId, exerciseId, hostId, stage.title, stage.prompt, stage.canvasConfig?.backgroundStyle]);
 
   useEffect(() => {
     if (textOverlay) {

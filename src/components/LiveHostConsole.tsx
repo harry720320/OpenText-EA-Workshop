@@ -1,10 +1,11 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Check,
   ChevronLeft,
   ChevronRight,
   Copy,
+  ExternalLink,
   Eye,
   EyeOff,
   Lock,
@@ -19,7 +20,7 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { QRCodeSVG } from 'qrcode.react';
-import { collection, limit, onSnapshot, query } from 'firebase/firestore';
+import { collection, doc, limit, onSnapshot, query } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import {
   confirmInstanceExerciseDecision,
@@ -88,6 +89,7 @@ export function LiveHostConsole({
   const [parkingText, setParkingText] = useState('');
   const [parkingItems, setParkingItems] = useState<ParkingLotItem[]>(instance.parkingLot || []);
   const [copiedUrl, setCopiedUrl] = useState(false);
+  const [copiedPresenterUrl, setCopiedPresenterUrl] = useState(false);
   const [savingCanvas, setSavingCanvas] = useState(false);
   const [ending, setEnding] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -96,6 +98,11 @@ export function LiveHostConsole({
     Math.max(60, (initialSession.activeStage?.durationMinutes || 5) * 60)
   );
   const [timerRunning, setTimerRunning] = useState<boolean>(false);
+  const timerChannelRef = useRef<BroadcastChannel | null>(null);
+  const timerSenderIdRef = useRef<string>(`host_${Math.random().toString(36).slice(2, 9)}`);
+  const lastRemoteStageKeyRef = useRef<string>(
+    `${initialSession.activeExerciseId}_${initialSession.activeStageId}`
+  );
 
   const flattenedSteps = useMemo(() => {
     const steps: Array<{ exercise: InstanceExercise; exerciseIndex: number; stageIndex: number }> = [];
@@ -134,6 +141,27 @@ export function LiveHostConsole({
   const currentStep = flattenedSteps[currentStepIdx] || flattenedSteps[0];
   const currentExercise = currentStep?.exercise;
   const currentStage = session.activeStage;
+
+  useEffect(() => {
+    const path = `liveSessions/${session.id}`;
+    const unsub = onSnapshot(
+      doc(db, 'liveSessions', session.id),
+      (snap) => {
+        if (!snap.exists()) return;
+        const incoming = { id: snap.id, ...(snap.data() as Omit<LiveSession, 'id'>) };
+        const incomingStageKey = `${incoming.activeExerciseId}_${incoming.activeStageId}`;
+        setSession(incoming);
+        if (incomingStageKey !== lastRemoteStageKeyRef.current) {
+          lastRemoteStageKeyRef.current = incomingStageKey;
+          setCanvasDraft(incoming.workingCanvasLive || '');
+        }
+      },
+      (err) => {
+        handleFirestoreError(err, OperationType.GET, path);
+      }
+    );
+    return unsub;
+  }, [session.id]);
 
   useEffect(() => {
     const path = `liveSessions/${session.id}/responses`;
@@ -196,6 +224,8 @@ export function LiveHostConsole({
       ? 'mirror_slide'
       : 'interactive');
 
+  const activeStageKey = `${session.activeExerciseId}_${session.activeStageId}`;
+
   useEffect(() => {
     setTimerRunning(false);
     setTimerSeconds(Math.max(60, (currentStage?.durationMinutes || 5) * 60));
@@ -208,6 +238,44 @@ export function LiveHostConsole({
     }, 1000);
     return () => clearInterval(id);
   }, [timerRunning]);
+
+  useEffect(() => {
+    if (typeof BroadcastChannel === 'undefined') return;
+    const ch = new BroadcastChannel(`ot_workshop_timer_${session.id}`);
+    timerChannelRef.current = ch;
+    ch.onmessage = (
+      event: MessageEvent<{
+        type: string;
+        stageKey: string;
+        remainingSeconds: number;
+        isRunning: boolean;
+        senderId: string;
+      }>
+    ) => {
+      const msg = event.data;
+      if (!msg || msg.type !== 'TIMER_SYNC' || msg.senderId === timerSenderIdRef.current) return;
+      if (msg.stageKey && activeStageKey && msg.stageKey !== activeStageKey) return;
+      setTimerSeconds(Math.max(0, Number(msg.remainingSeconds) || 0));
+      setTimerRunning(Boolean(msg.isRunning));
+    };
+    return () => {
+      ch.close();
+      timerChannelRef.current = null;
+    };
+  }, [session.id, activeStageKey]);
+
+  const broadcastTimer = useCallback(
+    (nextSeconds: number, nextRunning: boolean) => {
+      timerChannelRef.current?.postMessage({
+        type: 'TIMER_SYNC',
+        stageKey: activeStageKey,
+        remainingSeconds: nextSeconds,
+        isRunning: nextRunning,
+        senderId: timerSenderIdRef.current,
+      });
+    },
+    [activeStageKey]
+  );
 
   const formattedTimer = `${String(Math.floor(timerSeconds / 60)).padStart(2, '0')}:${String(
     timerSeconds % 60
@@ -247,6 +315,7 @@ export function LiveHostConsole({
     );
 
     setCanvasDraft(nextCanvas);
+    lastRemoteStageKeyRef.current = `${ex.id}_${st.id}`;
     const updated: LiveSession = {
       ...session,
       activeExerciseId: ex.id,
@@ -373,6 +442,7 @@ export function LiveHostConsole({
   };
 
   const joinUrl = `${window.location.origin}/?session=${session.id}`;
+  const presentUrl = `${window.location.origin}/?present=${session.id}`;
   const nextInteractiveIdx = flattenedSteps.findIndex(
     (step, idx) =>
       idx > currentStepIdx &&
@@ -463,6 +533,36 @@ export function LiveHostConsole({
                 </>
               )}
             </button>
+
+            <div className="inline-flex items-center rounded-lg border border-white/15 bg-white/8 overflow-hidden">
+              <a
+                href={presentUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-white hover:bg-white/15 transition-colors whitespace-nowrap"
+                title="Open clean attendee-safe Presenter View in a new browser tab"
+              >
+                <ExternalLink className="w-3.5 h-3.5 text-blue-300" />
+                Presenter View
+              </a>
+              <button
+                type="button"
+                onClick={async () => {
+                  await navigator.clipboard.writeText(presentUrl);
+                  setCopiedPresenterUrl(true);
+                  setTimeout(() => setCopiedPresenterUrl(false), 2000);
+                }}
+                className="px-2.5 py-2 border-l border-white/15 text-slate-300 hover:text-white hover:bg-white/15 transition-colors"
+                aria-label="Copy Presenter View URL"
+                title="Copy Presenter View URL"
+              >
+                {copiedPresenterUrl ? (
+                  <Check className="w-3.5 h-3.5 text-emerald-300" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5" />
+                )}
+              </button>
+            </div>
 
             <button
               type="button"
@@ -565,7 +665,13 @@ export function LiveHostConsole({
                   </span>
                   <button
                     type="button"
-                    onClick={() => setTimerRunning((r) => !r)}
+                    onClick={() =>
+                      setTimerRunning((r) => {
+                        const next = !r;
+                        broadcastTimer(timerSeconds, next);
+                        return next;
+                      })
+                    }
                     className="p-0.5 text-slate-600 hover:text-[#0B5FFF]"
                     aria-label={timerRunning ? 'Pause timer' : 'Start timer'}
                   >
@@ -574,8 +680,10 @@ export function LiveHostConsole({
                   <button
                     type="button"
                     onClick={() => {
+                      const nextSec = Math.max(60, (currentStage?.durationMinutes || 5) * 60);
                       setTimerRunning(false);
-                      setTimerSeconds(Math.max(60, (currentStage?.durationMinutes || 5) * 60));
+                      setTimerSeconds(nextSec);
+                      broadcastTimer(nextSec, false);
                     }}
                     className="p-0.5 text-slate-500 hover:text-slate-900"
                     aria-label="Reset timer"

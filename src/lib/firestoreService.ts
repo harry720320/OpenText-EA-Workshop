@@ -1,9 +1,11 @@
 import {
+  arrayUnion,
   collection,
   deleteDoc,
   doc,
   getDoc,
   getDocs,
+  increment,
   limit,
   orderBy,
   query,
@@ -1146,6 +1148,12 @@ export async function listSessionBoardItems(sessionId: string): Promise<BoardIte
   }
 }
 
+function clampPercentCoord(value: unknown, fallback = 50): number {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.max(0, Math.min(100, num));
+}
+
 export async function createBoardItem(params: {
   sessionId: string;
   instanceId: string;
@@ -1174,8 +1182,8 @@ export async function createBoardItem(params: {
       authorLabel: (params.authorLabel || '').trim().slice(0, 120),
       color: (params.color || '#FEF08A').slice(0, 32),
       columnKey: (params.columnKey || 'general').slice(0, 80),
-      x: Math.max(0, Math.min(100, Number(params.x) ?? 50)),
-      y: Math.max(0, Math.min(100, Number(params.y) ?? 50)),
+      x: clampPercentCoord(params.x, 50),
+      y: clampPercentCoord(params.y, 50),
       upvotes: 0,
       upvoterTokens: [],
       status: params.status || 'open',
@@ -1194,11 +1202,14 @@ export async function upvoteBoardItem(
   item: BoardItem,
   voterToken: string
 ): Promise<void> {
-  if (item.upvoterTokens.includes(voterToken)) return;
+  const cleanToken = voterToken.slice(0, 80);
+  if (!cleanToken) return;
+  const existingTokens = item.upvoterTokens || [];
+  if (existingTokens.includes(cleanToken) || existingTokens.length >= 250) return;
   try {
     await updateDoc(doc(db, 'liveSessions', item.sessionId, 'boardItems', item.id), {
-      upvotes: item.upvotes + 1,
-      upvoterTokens: [...item.upvoterTokens, voterToken.slice(0, 80)].slice(0, 250),
+      upvotes: increment(1),
+      upvoterTokens: arrayUnion(cleanToken),
       updatedAt: serverTimestamp(),
     });
   } catch (err) {
@@ -1223,8 +1234,8 @@ export async function updateBoardItemByHost(
     if (patch.text !== undefined) cleanPatch.text = patch.text.trim().slice(0, 1000);
     if (patch.color !== undefined) cleanPatch.color = patch.color.slice(0, 32);
     if (patch.columnKey !== undefined) cleanPatch.columnKey = patch.columnKey.slice(0, 80);
-    if (patch.x !== undefined) cleanPatch.x = Math.max(0, Math.min(100, Number(patch.x)));
-    if (patch.y !== undefined) cleanPatch.y = Math.max(0, Math.min(100, Number(patch.y)));
+    if (patch.x !== undefined) cleanPatch.x = clampPercentCoord(patch.x, 50);
+    if (patch.y !== undefined) cleanPatch.y = clampPercentCoord(patch.y, 50);
     if (patch.status !== undefined) cleanPatch.status = patch.status;
     if (patch.ownerName !== undefined) cleanPatch.ownerName = patch.ownerName.trim().slice(0, 120);
     if (patch.dueDate !== undefined) cleanPatch.dueDate = patch.dueDate.trim().slice(0, 40);
@@ -1268,6 +1279,22 @@ export async function saveCanvasBoardSnapshot(params: {
   snapshotUrl: string;
 }): Promise<void> {
   const cleanStageId = params.stageId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128) || 'canvas_stage';
+  let safeElementsJson = params.elementsJson || '[]';
+  if (safeElementsJson.length > 118000) {
+    try {
+      const parsed = JSON.parse(safeElementsJson);
+      if (Array.isArray(parsed)) {
+        while (parsed.length > 0 && JSON.stringify(parsed).length > 118000) {
+          parsed.shift();
+        }
+        safeElementsJson = JSON.stringify(parsed);
+      } else {
+        safeElementsJson = '[]';
+      }
+    } catch {
+      safeElementsJson = '[]';
+    }
+  }
   try {
     await setDoc(doc(db, 'liveSessions', params.sessionId, 'canvasBoards', cleanStageId), {
       sessionId: params.sessionId,
@@ -1277,7 +1304,7 @@ export async function saveCanvasBoardSnapshot(params: {
       hostId: params.hostId,
       stageTitle: (params.stageTitle || 'Drawing Canvas').slice(0, 180),
       backgroundStyle: params.backgroundStyle || 'dot_grid',
-      elementsJson: params.elementsJson.slice(0, 118000),
+      elementsJson: safeElementsJson,
       snapshotUrl: params.snapshotUrl.slice(0, 58000),
       updatedAt: serverTimestamp(),
     });
@@ -1320,6 +1347,14 @@ export async function submitAttendeeResponse(params: {
   proposedAmendment?: string;
 }): Promise<string> {
   const responseId = generateId('resp');
+  const rawRating = Number(params.ratingValue);
+  const safeRating = Number.isFinite(rawRating) ? Math.max(0, Math.min(5, rawRating)) : 0;
+  const safeStructured: Record<string, string> = {};
+  for (const [k, v] of Object.entries(params.structuredValues || {}).slice(0, 8)) {
+    const cleanKey = String(k || '').slice(0, 40);
+    if (!cleanKey) continue;
+    safeStructured[cleanKey] = String(v ?? '').trim().slice(0, 1500);
+  }
   try {
     await setDoc(doc(db, 'liveSessions', params.sessionId, 'responses', responseId), {
       sessionId: params.sessionId,
@@ -1330,9 +1365,9 @@ export async function submitAttendeeResponse(params: {
       isAnonymous: Boolean(params.isAnonymous),
       participantLabel: params.isAnonymous ? '' : (params.participantLabel || '').trim().slice(0, 120),
       selectedOptions: (params.selectedOptions || []).slice(0, 10).map((s) => String(s).slice(0, 200)),
-      ratingValue: Number(params.ratingValue) || 0,
+      ratingValue: safeRating,
       textValue: (params.textValue || '').trim().slice(0, 1500),
-      structuredValues: params.structuredValues || {},
+      structuredValues: safeStructured,
       consentVote: params.consentVote || '',
       reservationOrObjection: (params.reservationOrObjection || '').trim().slice(0, 1500),
       proposedAmendment: (params.proposedAmendment || '').trim().slice(0, 1500),
