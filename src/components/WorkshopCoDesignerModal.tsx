@@ -355,7 +355,19 @@ export function WorkshopCoDesignerModal({ onClose, onSaveDraft }: WorkshopCoDesi
   const [rightTab, setRightTab] = useState<RightPaneTab>('brief');
 
   const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const meta = MODE_META[mode];
+
+  const loadPromptIntoComposer = (promptText: string) => {
+    setInput(promptText);
+    setError(null);
+    requestAnimationFrame(() => {
+      const el = inputRef.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(promptText.length, promptText.length);
+    });
+  };
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -706,14 +718,14 @@ export function WorkshopCoDesignerModal({ onClose, onSaveDraft }: WorkshopCoDesi
 
                   <div className="space-y-2 pt-1">
                     <p className="text-xs font-medium text-slate-500">
-                      Starter prompts for {meta.label}:
+                      Sample prompts for {meta.label} (click to load &amp; edit before sending):
                     </p>
                     <div className="space-y-2">
                       {meta.starters.map((seed) => (
                         <button
                           key={seed}
                           type="button"
-                          onClick={() => sendMessage(seed)}
+                          onClick={() => loadPromptIntoComposer(seed)}
                           className={`w-full text-left p-3 rounded-lg bg-white border border-slate-200 ${meta.starterHoverClass} text-xs text-slate-700 flex items-start justify-between gap-2 transition-colors`}
                         >
                           <span className="leading-relaxed">{seed}</span>
@@ -827,7 +839,8 @@ export function WorkshopCoDesignerModal({ onClose, onSaveDraft }: WorkshopCoDesi
                 className="flex items-end gap-2"
               >
                 <textarea
-                  rows={2}
+                  ref={inputRef}
+                  rows={input.length > 120 ? 4 : 2}
                   value={input}
                   onChange={(e) => setInput(e.target.value)}
                   onKeyDown={(e) => {
